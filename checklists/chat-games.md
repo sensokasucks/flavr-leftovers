@@ -8,6 +8,7 @@ Home: `fridge-stream-core/core/chat_games/`. Spec: [docs/CHAT_GAMES.md](../fridg
 - [ ] `PUT /api/admin/config` keeps the live `chat_games` block; only `PUT /api/admin/chat_games` changes it (hot-applied, `invalidate()`).
 - [ ] Every stake / prize goes through the one points ledger (`Store.spend_points` all-or-nothing, `adjust_points`), `source="game"`. No second points store; nothing below zero.
 - [ ] Refund paths stay: prediction cancel / no winners, duel decline / expiry, seat move dropped by the game (`charge` → `ReactionEngine.pending`).
+- [ ] A stake taken after the game moved on comes back: a heist `!join` whose spend finishes after the join window closed (`h["done"]`) or for someone already in the crew, and a prediction bet that lands after lock / win / cancel or past `max_bet`, are refunded with "too late". Tests: `tests/test_points_races.py`.
 - [ ] Points games say "points are off" instead of running when `points.enabled` is false.
 - [ ] A `commands.json` command (or `!permit`) and a reaction command win over a chat game with the same name (`command_taken`); the admin page lists clashes. Poll digits (`!1` …) and `!answer` only exist while a poll / question is open.
 - [ ] Chat games watch every message (combos, hype) even when a reaction or command took it; system (Core bot) lines are ignored.

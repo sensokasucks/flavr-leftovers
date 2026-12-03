@@ -495,8 +495,21 @@ class Store:
         """Add ``delta`` points (negative = take) and write the ledger row. No commit.
 
         The balance never goes below 0; the ledger records what was really taken. Returns the new balance.
+
+        Callers: ``_award_points_sync`` (game payouts, refunds, alerts, the dashboard's +/- through
+        ``adjust_points``) and the chat writer's batch (``_process_one``, chat points).
+
+        Race guard (audit 2026-11-20, finding 1): the "touch" UPDATE below runs BEFORE the balance is
+        read. Any write takes SQLite's write lock for the rest of this transaction, so no other
+        connection (a reaction or bet in ``_spend_points_sync``, which holds the lock with
+        BEGIN IMMEDIATE) can change this viewer's points between our read and our write. Without it,
+        a spend landing in that gap was undone by our late write ("spent points come back").
+        Keep the touch first if this function is changed.
         """
         now = time.time()
+        touched = conn.execute("UPDATE users SET updated_at=? WHERE id=?", (now, user_id))
+        if touched.rowcount == 0:
+            return 0  # no such viewer (merged away, deleted)
         row = conn.execute("SELECT points FROM users WHERE id=?", (user_id,)).fetchone()
         if not row:
             return 0
