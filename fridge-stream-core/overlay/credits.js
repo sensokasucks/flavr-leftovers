@@ -587,10 +587,33 @@
     return String((roster && roster.rating_line) || "");
   }
 
+  // Merch & sponsors (Stream Core core/promos.py credits_list, sent as roster.promos): promos
+  // running today with their End credits tick. Sponsors first, under "Sponsored by", each with
+  // its ad label; merch under "Merch". Every credits style shows them just before the footer.
+  function promoList() {
+    return Array.isArray(roster && roster.promos) ? roster.promos : [];
+  }
+
+  function promoBlock(opts) {
+    const list = promoList();
+    if (!list.length) return "";
+    const part = (kind, title) => {
+      const rows = list.filter((p) => p.kind === kind);
+      if (!rows.length) return "";
+      return heading(title, opts) + rows.map((p) =>
+        '<div class="promo-credit"><div class="promo-name">' + txt(p.name, opts) +
+        (kind === "sponsor" ? ' <span class="promo-ad">' + esc(String(p.label || "Ad").toUpperCase()) + "</span>" : "") +
+        "</div>" +
+        ((p.code || p.link) ? '<div class="promo-sub">' + txt([p.code ? "Code " + p.code : "", p.link || ""].filter(Boolean).join(" · "), opts) + "</div>" : "") +
+        "</div>").join("");
+    };
+    return '<div class="promo-credits">' + part("sponsor", "Sponsored by") + part("merch", "Merch") + "</div>";
+  }
+
   function footerBlock(opts) {
     const footer = theme.footer || "";
     const rating = ratingLine();
-    return (rating ? '<div class="footer rating">' + txt(rating, opts) + "</div>" : "") +
+    return promoBlock(opts) + (rating ? '<div class="footer rating">' + txt(rating, opts) + "</div>" : "") +
       (footer ? '<div class="footer">' + txt(footer, opts) + "</div>" : "");
   }
 
@@ -737,7 +760,7 @@
       }
     }
 
-    if (theme.footer || ratingLine()) push(footerBlock(opts));
+    if (theme.footer || ratingLine() || promoList().length) push(footerBlock(opts));
     if (!inners.length) push('<div class="empty">' + txt("Waiting for chat", opts) + "</div>");
     if (title) {
       if (titleOwnPage()) inners.unshift(title);
@@ -1340,6 +1363,9 @@
       rest.forEach((c) => bits.push(nameCell(c, {})));
     }
     if (ratingLine()) bits.push('<span class="tick-title">' + esc(ratingLine()) + "</span>");
+    // Merch & sponsors on the ticker: "Sponsored by Example Energy [AD]", "Merch: Fridge hoodie"
+    promoList().forEach((p) => bits.push('<span class="tick-title">' + esc(
+      p.kind === "sponsor" ? "Sponsored by " + p.name + " [" + String(p.label || "Ad").toUpperCase() + "]" : "Merch: " + p.name) + "</span>"));
     if (theme.footer) bits.push('<span class="tick-title">' + esc(theme.footer) + "</span>");
     el.innerHTML = bits.join("") + bits.join("");
     el.classList.remove("hidden");

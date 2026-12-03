@@ -356,3 +356,15 @@ chat_games:
   rate: {enabled: true, command: rate, window_sec: 120}
   request: {enabled: true, command: request, bump_cost: 100, max_per_user: 2}
   moment: {enabled: true, commands: [clip, moment]}
+
+# Merch & sponsors (core/promos.py; Setup → Chat & viewers → Merch & sponsors, which writes this
+# block). Your merch and your sponsors on /overlay/promo.html, !merch / !sponsor, the end credits
+# and the companion bot. Off by default. Sponsors always carry an ad label (Ad / Sponsored /
+# Paid partnership); it can't be blank.
+promos:
+  enabled: false
+  rotation: {on: true, every_min: 20, show_sec: 12, skip_first_min: 10, pause_after_big_min: 5}
+  limits: {gap_min: 8, sponsor_per_hour: 3, chat_per_hour: 4, chat_min_lines: 15, command_cooldown_sec: 60}
+  chat_with_rotation: true      # each timed promo also posts its line in chat (inside the limits)
+  commands: {merch: merch, sponsor: sponsor}
+  items: []                     # added on the dashboard page

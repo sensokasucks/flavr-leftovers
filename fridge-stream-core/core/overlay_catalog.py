@@ -173,6 +173,19 @@ OVERLAYS: list[dict[str, Any]] = [
         "settings": [{"label": "Highlight a message, Next / Clear, how long it stays", "hash": "#live"}],
     },
     {
+        # core/promos.py + overlay/promo.js; Setup → Merch & sponsors, the Live card fires them
+        "id": "promo",
+        "file": "promo.html",
+        "name": "Merch & sponsors (lower third)",
+        "notes": "Your merch and sponsors, one at a time: by itself every few minutes while you're live, or from the Live card. Sponsors always show an AD tag. Transparent; 1920×1080.",
+        "params": [
+            _select("pos", "Position", [["bottom-left", "Bottom left"], ["bottom", "Bottom centre"], ["top-left", "Top left"]], "bottom-left"),
+            _bool("qr", "QR codes", True, "Untick to leave every QR code out, whatever each promo says"),
+            _bool("preview", "Preview with a made-up promo", False),
+        ],
+        "settings": [{"label": "Your merch and sponsors, timing and limits", "hash": "#promos"}],
+    },
+    {
         "id": "replies",
         "file": "replies.html",
         "name": "Replies + boards overlay",

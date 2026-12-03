@@ -25,6 +25,11 @@ Types sent (the companion's docs/CORE_LINK.md is the other half of this list; ke
              again while a full batch went (catching up on old history). Switch: send_chat.
   moment     a sudden burst of chat during a stream (core/chat_moments.py): at, cpm, baseline and,
              with moments.twitch_clips, a Twitch clip link (or clip_error). For the bot's recap.
+  promos     Merch & sponsors (core/promos.py PromoBoard.companion_list): {enabled, items: [{id, kind
+             "merch" | "sponsor", name, line, link, code, label ("Ad" ... for sponsors, "" for merch),
+             image_url, starts, ends}]}, promos running today with the Discord bots tick. Sent with
+             every snapshot (SNAPSHOT_SEC) and right after the Merch & sponsors page saves
+             (api/promo_routes.py), for the companion's /merch and /sponsor
   chat_cleared  after Core deletes saved chat (store.on_chat_cleared): ``before`` for an age-only
              trim, nothing for any other clear (the companion then wipes its copy, answers
              chat_since 0 and gets what is left sent again)
@@ -61,7 +66,7 @@ CHAT_BATCH = 1000         # lines per "chat" message
 SNAPSHOT_SEC = 300.0      # points + queue copy this often (and after each stream end)
 QUEUE_MAX = 200           # unsent stream events / alerts kept while the companion is away
 RETRY_MAX = 120.0         # seconds between tries while the companion doesn't answer
-REPLACED = ("heartbeat", "snapshot")   # only the newest of these matters
+REPLACED = ("heartbeat", "snapshot", "promos")   # only the newest of these matters
 # Alerts not worth a phone ping or a record on the companion
 SKIP_ALERT_KINDS = {"follow"}
 
@@ -128,8 +133,11 @@ class CompanionLink:
                  heartbeat: Callable[[], Dict[str, Any]],
                  snapshot: Callable[[], Awaitable[Dict[str, Any]]],
                  post: Optional[Post] = None, clock: Callable[[], float] = time.time,
-                 chat_after: Optional[ChatAfter] = None):
+                 chat_after: Optional[ChatAfter] = None,
+                 promos: Optional[Callable[[], Dict[str, Any]]] = None):
         self._get_config = get_config
+        # () -> the "promos" message (main.py: PromoBoard.companion_list); None = never sent
+        self._promos = promos
         self._heartbeat = heartbeat
         self._snapshot = snapshot
         self._post = post or _post_httpx
@@ -144,6 +152,7 @@ class CompanionLink:
         self.sent = 0
         self._next_beat = 0.0
         self._next_snap = 0.0
+        self._next_promos = 0.0       # next "promos" message (unix s; every SNAPSHOT_SEC)
         # chat for /said: main.py passes store.chat_after; chat_since comes from the companion's
         # answers (None until it has answered once: then Core knows where its copy ends)
         self._chat_after = chat_after
@@ -267,6 +276,7 @@ class CompanionLink:
         """Settings changed: send a hello and a heartbeat at once."""
         self._next_beat = 0.0
         self._next_snap = 0.0
+        self._next_promos = 0.0
         if not self.why_not():
             self.send("hello", {})
         self._wake.set()
@@ -287,6 +297,13 @@ class CompanionLink:
                 self.send("snapshot", await self._snapshot())
             except Exception:
                 log.exception("companion snapshot failed")
+        # promos go whenever the link is on (the snapshot's send_* switches don't matter here)
+        if self._promos is not None and now >= self._next_promos:
+            self._next_promos = now + SNAPSHOT_SEC
+            try:
+                self.send("promos", self._promos())
+            except Exception:
+                log.exception("companion promos failed")
         if (now >= self._next_chat and s["send_chat"] and self._chat_after is not None
                 and self.chat_since is not None and not self._chat_waiting):
             self._next_chat = now + CHAT_SEC
@@ -340,6 +357,8 @@ class CompanionLink:
                 backoff = min(backoff * 2, RETRY_MAX)
                 continue
             nxt = min(self._next_beat, self._next_snap)
+            if self._promos is not None:
+                nxt = min(nxt, self._next_promos)
             if self.settings["send_chat"] and self._chat_after is not None:
                 nxt = min(nxt, self._next_chat)
             wait = max(1.0, nxt - self.clock())

@@ -273,6 +273,10 @@ from core.discord_bot import DEFAULTS as _DISCORD_DEFAULTS  # noqa: E402
 from core.video_requests import DEFAULTS as _VR_DEFAULTS  # noqa: E402
 DEFAULTS["discord"] = copy.deepcopy(_DISCORD_DEFAULTS)
 DEFAULTS["video_requests"] = copy.deepcopy(_VR_DEFAULTS)
+# Merch & sponsors (core/promos.py DEFAULTS; Setup → Chat & viewers → Merch & sponsors). Off
+# until switched on; the promo list itself is "items" (saved by api/promo_routes.py).
+from core.promos import DEFAULTS as _PROMO_DEFAULTS  # noqa: E402
+DEFAULTS["promos"] = copy.deepcopy(_PROMO_DEFAULTS)
 # Phone remote (core/phone_remote.py DEFAULTS; Setup → Phone remote). Off until switched on.
 DEFAULTS["phone_remote"] = {"enabled": False, "stop_on_exit": True, "host": ""}
 

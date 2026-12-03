@@ -14,6 +14,7 @@
 | Audience looks | [audience-looks.md](audience-looks.md) | `core/audience_looks.py`, Audience looks page, `audience_looks` `/ws` frames, Stream Rooms' bubble / silhouette keys |
 | Chat widgets | [widgets.md](widgets.md) | `core/widget_store.py`, `/overlay/widget.html`, `/widget-frame/`, Chat widgets page, StreamElements / Streamlabs event shapes |
 | Highlighted message | [highlight.md](highlight.md) | `core/highlights.py`, `api/highlight_routes.py`, `/overlay/highlight.html`, Live controls Highlighted card, `highlight` `/ws` frames |
+| Merch & sponsors | [promos.md](promos.md) | `core/promos.py`, `api/promo_routes.py`, `admin/promos.js`, `/overlay/promo.html`, Live controls Merch & sponsors card, `promos:` config, `promo` `/ws` frames, companion `promos` message |
 | Read aloud (TTS) | [tts.md](tts.md) | `core/tts.py`, `core/tts_text.py`, `api/tts_routes.py`, `admin/tts.js`, `overlay/tts-player.js`, `/tts/` files, `tts:` config, `tts` `/ws` frames |
 | Discord bot + video requests | [discord.md](discord.md) | `core/discord_bot.py`, `core/video_requests.py`, `api/video_request_routes.py`, `admin/discord.js`, `/overlay/video-player.html`, `discord:` / `video_requests:` config |
 | Phone remote | [phone-remote.md](phone-remote.md) | `core/phone_remote.py`, `api/phone_server.py`, `api/phone_admin_routes.py`, `phone/`, Setup → Phone remote, port 3860 |

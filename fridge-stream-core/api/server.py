@@ -31,6 +31,7 @@ import os
 
 from api.admin_routes import _CORE_ROOT, create_admin_router
 from api.highlight_routes import create_highlight_router
+from api.promo_routes import create_promo_router
 from api.tts_routes import create_tts_router
 from api.video_request_routes import create_video_request_router
 from api.companion_routes import create_companion_router
@@ -435,6 +436,10 @@ def create_app(core_state: "CoreState") -> FastAPI:
             if looks is not None:
                 # Stream Rooms' bubble and silhouette looks (core/audience_looks.py); overlays ignore it
                 await ws.send_json({"type": "audience_looks", "data": looks.payload()})
+            promos = getattr(core_state, "promos", None)
+            if promos is not None:
+                # what /overlay/promo.html shows (core/promos.py; Merch & sponsors)
+                await ws.send_json({"type": "promo", "data": promos.state()})
             highlights = getattr(core_state, "highlights", None)
             if highlights is not None:
                 # what /overlay/highlight.html shows (and whose seat glows in Stream Rooms)
@@ -693,6 +698,8 @@ def create_app(core_state: "CoreState") -> FastAPI:
     app.include_router(create_admin_router(core_state))
     # Highlighted message (core/highlights.py): /api/admin/highlight*
     app.include_router(create_highlight_router(core_state, _CORE_ROOT))
+    # Merch & sponsors (core/promos.py): /api/admin/promos*
+    app.include_router(create_promo_router(core_state, _CORE_ROOT))
     # Text-to-speech (core/tts.py): /api/admin/tts* for Setup → Read aloud (TTS) and the Live card
     app.include_router(create_tts_router(core_state, _CORE_ROOT))
     # Video requests + Discord bot (core/video_requests.py, core/discord_bot.py): /api/admin/video-requests*
@@ -767,6 +774,7 @@ class CoreState:
         self.reactions = None
         self.activity = None     # core.activity.ActivityLog: the Live page Stream events window
         self.highlights = None   # core.highlights.HighlightBoard: the Highlighted message overlay
+        self.promos = None       # core.promos.PromoBoard: Merch & sponsors (promo overlay, !merch / !sponsor)
         self.tts = None          # core.tts.TtsEngine: text-to-speech queue + server state
         self.stream = None       # core.stream_state.StreamState: live / offline, stream start + end
         self.companion = None    # core.companion_link.CompanionLink: pushes to the companion bot

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Merch &amp; sponsors</title>
+  <!--
+    Merch & sponsors overlay: /overlay/promo.html (OBS / XSplit browser source, transparent,
+    1920×1080). Shows one promo at a time as a lower third: picture, a MERCH or AD tag, the name,
+    the line, the link or code and (optionally) a QR code of the link. Core decides when a promo
+    shows and for how long (core/promos.py, Setup → Chat & viewers → Merch & sponsors) and sends
+    {"type": "promo"} on /ws; this page keeps no timers of its own.
+    URL options: ?pos=bottom-left|bottom|top-left, ?qr=0 (no QR codes), ?preview=1 (a made-up
+    promo), ?hint=0.
+  -->
+  <link rel="stylesheet" href="promo.css" />
+</head>
+<body>
+  <div id="pr-root" class="pr-root">
+    <div id="pr" class="pr" hidden></div>
+  </div>
+  <script src="overlay-hint.js"></script>
+  <!-- QR codes: the same MIT-licensed generator the dashboard's phone pairing uses -->
+  <script src="/admin/vendor/qrcode-generator-1.4.4.js"></script>
+  <script src="promo.js"></script>
+</body>
+</html>

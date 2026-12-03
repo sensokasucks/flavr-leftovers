@@ -1814,3 +1814,35 @@ html.hc .fc-card .fc-fold:focus-visible { outline: 2px solid var(--text); outlin
   border-radius: 6px; background: var(--accent-soft, rgba(120, 140, 255, 0.14)); }
 .vr-gap[hidden] { display: none; }
 .vr-gap span { flex: 1; min-width: 12em; }
+
+/* ---- Merch & sponsors (#tab-promos, #live-promo-card; admin/promos.js) ---- */
+.promo-pill { display: inline-block; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em;
+  padding: 2px 7px; border-radius: 5px; vertical-align: middle; }
+.promo-pill.ad { background: #ffb347; color: #1a1200; }
+.promo-pill.shop { background: var(--accent); color: #0b1a00; }
+.promo-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .promo-layout { grid-template-columns: 1fr; } }
+.promo-list { display: flex; flex-direction: column; gap: 8px; }
+.promo-row { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: center; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.promo-row.sel { outline: 2px solid var(--accent); }
+.promo-row.dim { opacity: 0.55; }
+.promo-thumb { width: 52px; height: 52px; border-radius: 8px; background: #232a37; overflow: hidden; }
+.promo-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.promo-title { font-weight: 700; margin-bottom: 2px; }
+.promo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+.promo-grid label { display: flex; flex-direction: column; gap: 4px; }
+.promo-grid .full { grid-column: 1 / -1; }
+.promo-grid label[hidden] { display: none; }
+@media (max-width: 700px) { .promo-grid { grid-template-columns: 1fr; } }
+.promo-lock { font-size: 0.8rem; color: var(--warn); }
+.promo-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; }
+.promo-example { font-size: 0.9rem; line-height: 1.6; }
+.promo-next { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+.promo-count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); }
+.promo-live-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.promo-live-name { flex: 1; min-width: 0; }
+.promo-live-row button { padding: 4px 10px; font-size: 0.85rem; }
+.promo-remind { color: var(--warn); }
+#tab-promos [data-promo-tab][hidden] { display: none; }
