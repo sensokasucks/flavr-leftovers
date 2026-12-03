@@ -23,6 +23,7 @@
  *   Chat widgets   (widgets) /api/admin/widgets
  *   Audience looks (looks)   in admin/audience-looks.js: /api/admin/audience-looks (Stream Rooms' bubbles + silhouettes)
  *   Read aloud (tts)         in admin/tts.js: /api/admin/tts... (also the Live controls "Read aloud" card)
+ *   Merch & sponsors (promos) in admin/promos.js: /api/admin/promos... (also the Live controls "Merch & sponsors" card)
  *   Integrations   (integrations)  /api/admin/integrations, /commands/test, /games/<id>/...
  *   Users & points (users)   /api/admin/users, /users/<id>/points|link|merge|notes
  *   Chat history   (chat)    /api/admin/chat, /chat/export, /chat/clear
@@ -575,6 +576,8 @@
       loadFun();
       // the "Read aloud" card (admin/tts.js), shown only while text-to-speech is on
       if (window.TtsPage) window.TtsPage.openLive();
+      // the "Merch & sponsors" card (admin/promos.js), shown only while it is on and a promo runs today
+      if (window.PromoPage) window.PromoPage.openLive();
       // the "Video requests" card (admin/discord.js), shown only while video requests are on
       if (window.DiscordPage) window.DiscordPage.openLive();
       // Arrange, the Pinned and Scenes cards (admin/live-extras.js)
@@ -597,6 +600,8 @@
     if (tabId === "rooms" && window.RoomsSetup) window.RoomsSetup.open(pick);
     // Read aloud (TTS) lives in its own file (admin/tts.js, loaded before this one)
     if (tabId === "tts" && window.TtsPage) window.TtsPage.open();
+    // Merch & sponsors lives in its own file (admin/promos.js, loaded before this one)
+    if (tabId === "promos" && window.PromoPage) window.PromoPage.open();
     // Discord & video requests lives in its own file (admin/discord.js, loaded before this one)
     if (tabId === "discord" && window.DiscordPage) window.DiscordPage.open();
     if (tabId === "integrations") initIntegrationsTab();

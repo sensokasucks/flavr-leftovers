@@ -2317,6 +2317,40 @@ def create_admin_router(core_state) -> APIRouter:
         def write_settings(self, **_kw) -> None:
             """Reactions look the picture up on every play; nothing to nudge."""
 
+    class _PromoPictures:
+        """Merch & sponsors promos with a stored picture (config.yaml promos.items[].picture,
+        core/promos.py). Same methods as the other users of stored files."""
+
+        def media_refs(self) -> list:
+            """Each promo's picture: {name, overlay, slot, kind}."""
+            board = getattr(core_state, "promos", None)
+            return board.media_refs() if board is not None else []
+
+        def _rewrite(self, old: str, new: Optional[str]) -> int:
+            """Point promos at ``new`` instead of ``old`` (None = no picture); saves if any changed."""
+            board = getattr(core_state, "promos", None)
+            if board is None:
+                return 0
+            n = sum(1 for i in board.settings["items"] if i["picture"] == old)
+            if n:
+                live = dict(getattr(core_state, "config", None) or load_config())
+                block = dict(board.settings)
+                block["items"] = board.rename_picture(old, new)
+                live["promos"] = block
+                save_config(live)
+                core_state.config = load_config()
+                board.configure(core_state.config)
+            return n
+
+        def media_renamed(self, old: str, new: str) -> int:
+            return self._rewrite(old, new)
+
+        def media_forgotten(self, name: str) -> int:
+            return self._rewrite(name, None)
+
+        def write_settings(self, **_kw) -> None:
+            """The promo overlay gets its picture url with each showing; nothing to nudge."""
+
     class _RoomsPictures:
         """Stream Rooms settings that hold stored picture names, comma-separated (ROOMS_PICTURE_KEYS:
         the Route 22 and Route 81 billboards, picked in admin/rooms-setup.js mediaPick). Known only while the game
@@ -2389,6 +2423,8 @@ def create_admin_router(core_state) -> APIRouter:
         if getattr(core_state, "reactions", None) is not None:
             users.append(_ReactionPictures())
             users.append(_RoomsPictures())
+        if getattr(core_state, "promos", None) is not None:
+            users.append(_PromoPictures())
         return users
 
     def _media_payload() -> Dict[str, Any]:

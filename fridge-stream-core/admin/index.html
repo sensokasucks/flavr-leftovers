@@ -79,6 +79,7 @@
       <div class="nav-heading">Chat &amp; viewers</div>
       <button class="tab" data-keywords="points rules earn spend permissions who can mods chat credits chat history log keep" data-tab="config" data-sub="points" data-title="Points &amp; permissions">Points &amp; permissions</button>
       <button class="tab" data-keywords="chat commands command groups reactions emoji tester try dry run" data-tab="config" data-sub="commands" data-set="cmds" data-title="Commands &amp; reactions">Commands &amp; reactions</button>
+      <button class="tab" data-keywords="merch merchandise shop store sponsor sponsorship ad advert advertisement paid partnership promo promotion discount code qr lower third !merch !sponsor" data-tab="promos" data-title="Merch &amp; sponsors">Merch &amp; sponsors</button>
       <button class="tab" data-keywords="discord bot server channel video requests youtube queue approve deny player playlist mods" data-tab="discord" data-title="Discord &amp; video requests">Discord &amp; video requests</button>
     </div>
 
@@ -272,6 +273,25 @@
           <button type="button" id="live-hl-save">Save</button>
           <span id="live-hl-msg" class="muted" role="status"></span>
         </details>
+      </section>
+      <!-- Merch & sponsors (core/promos.py, api/promo_routes.py; admin/promos.js "Live card"). Shown
+           only while Merch & sponsors is on and a promo runs today (Setup → Chat & viewers). -->
+      <section class="live-card promo-card" id="live-promo-card" hidden>
+        <div class="live-card-head">
+          <h3>Merch &amp; sponsors</h3>
+          <span id="live-promo-state" class="muted"></span>
+          <a href="#promos" class="live-link">Merch &amp; sponsors →</a>
+        </div>
+        <div id="live-promo-next" class="promo-next"></div>
+        <div id="live-promo-rows" class="promo-rows"></div>
+        <p id="live-promo-meter" class="hint"></p>
+        <p id="live-promo-remind" class="hint promo-remind" hidden>⚠ A sponsor runs today: is <strong>Branded content</strong> (Twitch)
+          / <strong>Includes paid promotion</strong> (YouTube) ticked for this stream?</p>
+        <div class="live-buttons">
+          <button type="button" id="live-promo-pause" aria-pressed="false" title="Hold the timer: nothing shows by itself until you press it again">Pause rotation</button>
+          <button type="button" id="live-promo-hide" title="Take the promo on screen off now">Hide now</button>
+        </div>
+        <p id="live-promo-msg" class="action-msg" role="status" aria-live="polite"></p>
       </section>
       <!-- Read aloud (core/tts.py, api/tts_routes.py; admin/tts.js "Live card"). Shown only while
            text-to-speech is switched on (Setup → Read aloud (TTS)). -->
@@ -1275,6 +1295,123 @@
     <div class="form-row save-row">
       <button type="button" id="dc-save" class="primary">Save</button>
       <span id="dc-msg" class="muted" role="status"></span>
+    </div>
+  </section>
+
+  <!-- Merch & sponsors (Setup → Chat & viewers): the streamer's merch and sponsors (core/promos.py,
+       api/promo_routes.py; admin/promos.js builds the list and the editor and saves the promos:
+       block). Three tabs (data-promo-tab): Promos, Timing & limits, Chat, credits & Discord. -->
+  <section id="tab-promos" class="panel">
+    <div class="page-head">
+      <h2 class="page-title">Merch &amp; sponsors</h2>
+      <p class="tab-intro">Things you want viewers to know about: your merch and your sponsors. Each one can show on the
+        <code>/overlay/promo.html</code> lower third, answer a chat command, roll in the end credits and go to your
+        Discord companion bot. Sponsors always carry an <span class="promo-pill ad">AD</span> label.</p>
+    </div>
+    <div class="subtabs" role="tablist" aria-label="Merch &amp; sponsors">
+      <button type="button" role="tab" class="subtab active" data-promo-show="list">Promos</button>
+      <button type="button" role="tab" class="subtab" data-promo-show="timing">Timing &amp; limits</button>
+      <button type="button" role="tab" class="subtab" data-promo-show="chat">Chat, credits &amp; Discord</button>
+    </div>
+    <div class="promo-layout" data-promo-tab="list">
+      <!-- the list and the editor never fold (data-fold="no", admin/fold-cards.js): they are the page -->
+      <fieldset class="cfg-card" data-fold="no">
+        <legend>Your promos</legend>
+        <label class="check"><input type="checkbox" id="promo-enabled" /> <strong>Merch &amp; sponsors on</strong></label>
+        <p class="hint">Off = nothing on the overlay, no commands, nothing in the credits or the bot, and the Live card hides.</p>
+        <div id="promo-list" class="promo-list"></div>
+        <div class="form-row" style="gap:8px; margin-top:10px">
+          <button type="button" class="primary" id="promo-add-merch">+ Merch</button>
+          <button type="button" class="primary" id="promo-add-sponsor">+ Sponsor</button>
+        </div>
+      </fieldset>
+      <fieldset class="cfg-card" id="promo-editor" data-fold="no" hidden>
+        <legend id="promo-ed-title">Promo</legend>
+        <div class="promo-grid">
+          <label>Name on screen <input id="promo-name" type="text" maxlength="60" /></label>
+          <label id="promo-label-row">Label <select id="promo-label"></select>
+            <span class="promo-lock">🔒 A sponsor always shows one of these. It can't be blank.</span></label>
+          <label class="full">Line (what the lower third and chat say) <textarea id="promo-line" maxlength="200" rows="2"></textarea>
+            <span class="hint" id="promo-line-hint"></span></label>
+          <label>Link <input id="promo-link" type="text" placeholder="https://…" /></label>
+          <label>Code <input id="promo-code" type="text" maxlength="40" placeholder="optional" /></label>
+          <label>Picture (Stored files) <select id="promo-picture"></select></label>
+          <label>Picture for Discord (web link) <input id="promo-image-url" type="text" placeholder="optional: https://…png" />
+            <span class="hint">Your companion bot is on another PC, so it needs a picture on the web.</span></label>
+          <label>Starts <input id="promo-starts" type="date" /></label>
+          <label>Ends (turns itself off) <input id="promo-ends" type="date" /></label>
+          <label id="promo-per-hour-row">Most times on screen an hour <input id="promo-per-hour" type="number" min="0" max="30" step="1" />
+            <span class="hint">0 = only the shared limits.</span></label>
+        </div>
+        <div class="promo-checks">
+          <label class="check"><input type="checkbox" id="promo-on" /> On</label>
+          <label class="check"><input type="checkbox" id="promo-rotation" /> In the rotation</label>
+          <label class="check"><input type="checkbox" id="promo-qr" /> QR code of the link</label>
+          <label class="check"><input type="checkbox" id="promo-credits" /> End credits</label>
+          <label class="check"><input type="checkbox" id="promo-discord" /> Discord bot</label>
+        </div>
+        <div class="form-row" style="gap:8px; margin-top:12px; flex-wrap:wrap">
+          <button type="button" class="primary" id="promo-save-item">Save</button>
+          <button type="button" id="promo-preview">Preview on overlay</button>
+          <button type="button" id="promo-delete" class="danger">Delete</button>
+          <span id="promo-ed-msg" class="muted" role="status"></span>
+        </div>
+      </fieldset>
+    </div>
+    <div class="config-grid" data-promo-tab="timing" hidden>
+      <fieldset class="cfg-card" data-fold="open">
+        <legend>Rotation (the lower third by itself)</legend>
+        <label class="check"><input type="checkbox" id="promo-rot-on" /> Show promos by themselves while I'm live</label>
+        <label>Every <input id="promo-every" type="number" min="3" max="240" style="max-width:6em" /> minutes, the next promo in the list
+          <span class="hint">Merch and sponsors take turns. Ended ones are skipped.</span></label>
+        <label>On screen for <input id="promo-show-sec" type="number" min="4" max="120" style="max-width:6em" /> seconds</label>
+        <label>Not in the first <input id="promo-skip-first" type="number" min="0" max="120" style="max-width:6em" /> minutes of a stream</label>
+        <label>After a raid, a gift bomb or a big paid message, wait <input id="promo-pause-big" type="number" min="0" max="60" style="max-width:6em" /> minutes</label>
+        <p class="hint">A promo also waits while an alert, a highlighted message or the end credits roll are on, instead of covering them.</p>
+      </fieldset>
+      <fieldset class="cfg-card" data-fold="open">
+        <legend>Limits (every promo, every way)</legend>
+        <label>At least <input id="promo-gap" type="number" min="0" max="120" style="max-width:6em" /> minutes between any two promos
+          <span class="hint">Counts the rotation and the Live card's Show.</span></label>
+        <label>Sponsors at most <input id="promo-sponsor-hour" type="number" min="0" max="30" style="max-width:6em" /> times an hour in total</label>
+        <label>Promo posts in chat at most <input id="promo-chat-hour" type="number" min="0" max="30" style="max-width:6em" /> an hour
+          <span class="hint"><code>!merch</code> and <code>!sponsor</code> answers count too.</span></label>
+        <label>A timed chat post only after <input id="promo-chat-lines" type="number" min="0" max="500" style="max-width:6em" /> new chat lines</label>
+        <label>Each command answers once every <input id="promo-cooldown" type="number" min="0" max="3600" style="max-width:6em" /> seconds</label>
+        <p class="hint">The Live card can still show a promo when a limit says no. It asks first.</p>
+      </fieldset>
+      <fieldset class="cfg-card" data-fold="open">
+        <legend>The ad label</legend>
+        <p>Every sponsor shows its label (<span class="promo-pill ad">AD</span>, Sponsored or Paid partnership) on the lower third,
+          <code>[Ad]</code> at the start of chat posts, an Ad tag on Discord, and sits under "Sponsored by" in the credits.
+          This can't be switched off.</p>
+        <p class="hint">Twitch and YouTube also have their own paid promotion switch for the whole stream (Twitch: Branded content,
+          YouTube: Includes paid promotion). The Live card reminds you on a day a sponsor runs.</p>
+      </fieldset>
+    </div>
+    <div class="config-grid" data-promo-tab="chat" hidden>
+      <fieldset class="cfg-card" data-fold="open">
+        <legend>Chat</legend>
+        <label class="check"><input type="checkbox" id="promo-chat-rot" /> When the rotation shows a promo, also post it in chat</label>
+        <p class="hint">Inside the chat limits on Timing &amp; limits. Posts go where Core's other replies go (Connect platforms → replies).
+          A YouTube post costs 50 of your daily API units.</p>
+        <label>Merch command <input id="promo-cmd-merch" type="text" maxlength="24" style="max-width:12em" /></label>
+        <label>Sponsor command <input id="promo-cmd-sponsor" type="text" maxlength="24" style="max-width:12em" />
+          <span class="hint">Without the <code>!</code>. A command in Commands &amp; reactions with the same word wins.</span></label>
+        <p class="hint">Example answers:</p>
+        <p id="promo-chat-example" class="promo-example"></p>
+      </fieldset>
+      <fieldset class="cfg-card" data-fold="open">
+        <legend>End credits &amp; Discord</legend>
+        <p>Promos running today with <strong>End credits</strong> ticked roll under "Sponsored by" and "Merch" near the end of the
+          <a href="#credits">End credits</a>, in whatever style you picked.</p>
+        <p>Promos with <strong>Discord bot</strong> ticked go to your companion bot (FlaVR Bot) through the
+          <a href="#discord">Companion bot</a> link, so its <code>/merch</code> and <code>/sponsor</code> work while this PC is off.</p>
+      </fieldset>
+    </div>
+    <div class="config-actions" style="margin-top:12px">
+      <button type="button" class="primary" id="promo-save">Save</button>
+      <span id="promo-save-msg" class="muted" role="status"></span>
     </div>
   </section>
 
@@ -2505,6 +2642,7 @@
   <!-- QR codes for Setup → Phone remote (MIT, Kazuhiko Arase; window.qrcode) -->
   <script src="/admin/vendor/qrcode-generator-1.4.4.js"></script>
   <script src="/admin/tts.js"></script>
+  <script src="/admin/promos.js"></script>
   <script src="/admin/discord.js"></script>
   <script src="/admin/companion.js"></script>
   <!-- folding cards on every page; before rooms-setup.js, which uses window.FoldCards -->

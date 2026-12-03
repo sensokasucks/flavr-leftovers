@@ -356,6 +356,10 @@ class CreditsEngine:
                     d["title_note"] = titles[c.key]
         if extra.get("rating_line"):
             snap["rating_line"] = str(extra["rating_line"])
+        # Merch & sponsors (core/promos.py credits_list via main.py _credits_extra): the
+        # "Sponsored by" / "Merch" sections overlay/credits.js promoBlock draws before the footer
+        if extra.get("promos"):
+            snap["promos"] = list(extra["promos"])
         return self.cast.decorate(snap, self.started_at)
 
     def public_play(self) -> dict:

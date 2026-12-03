@@ -1,0 +1,75 @@
+/*
+ * Merch & sponsors overlay look (/overlay/promo.html, drawn by promo.js).
+ * A lower third: picture on the left, tag + name on top, the line, a link / code chip, and a QR
+ * code on the right. Change the look with the variables below in OBS Custom CSS.
+ * Classes: .pr.kind-merch / .pr.kind-sponsor, .tag (MERCH / AD), .pic, .txt, .name, .line, .chip, .qr
+ */
+:root {
+  --pr-bg: rgba(20, 24, 33, 0.93);
+  --pr-text: #ffffff;
+  --pr-sub: #dfe6f3;
+  --pr-merch: #53fc18;          /* MERCH tag and edge */
+  --pr-merch-ink: #0b1a00;
+  --pr-ad: #ffb347;             /* AD tag and edge (sponsors) */
+  --pr-ad-ink: #1a1200;
+  --pr-name-size: 36px;
+  --pr-line-size: 26px;
+  --pr-pic: 150px;
+  --pr-qr: 130px;
+  --pr-max-width: 1300px;
+  --pr-margin: 64px;            /* gap from the frame's edge */
+}
+
+html, body { margin: 0; background: transparent; overflow: hidden; }
+
+.pr-root {
+  position: fixed; left: var(--pr-margin); right: var(--pr-margin); bottom: var(--pr-margin);
+  display: flex; justify-content: flex-start;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  pointer-events: none;
+}
+.pr-root.pos-bottom { justify-content: center; }
+.pr-root.pos-top-left { bottom: auto; top: var(--pr-margin); }
+
+.pr {
+  display: flex; align-items: stretch;
+  max-width: var(--pr-max-width);
+  background: var(--pr-bg); color: var(--pr-text);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px; overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.pr[hidden] { display: none; }
+.pr.kind-merch { border-color: rgba(83, 252, 24, 0.55); }
+.pr.kind-sponsor { border-color: rgba(255, 179, 71, 0.6); }
+.pr.in { animation: prIn 0.5s cubic-bezier(.2, .9, .3, 1.15) both; }
+.pr.out { animation: prOut 0.35s ease-in both; }
+@keyframes prIn { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+@keyframes prOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(30px); } }
+
+.pr .pic { width: var(--pr-pic); flex: none; background: rgba(255, 255, 255, 0.06); }
+.pr .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pr .txt { padding: 18px 26px; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.pr .head { display: flex; align-items: center; gap: 12px; }
+.pr .tag {
+  flex: none; font-weight: 900; letter-spacing: .08em; font-size: 20px;
+  padding: 3px 10px; border-radius: 6px;
+}
+.pr.kind-merch .tag { background: var(--pr-merch); color: var(--pr-merch-ink); }
+.pr.kind-sponsor .tag { background: var(--pr-ad); color: var(--pr-ad-ink); }
+.pr .name { font-size: var(--pr-name-size); font-weight: 800; line-height: 1.15; }
+.pr .line {
+  margin-top: 8px; font-size: var(--pr-line-size); color: var(--pr-sub); line-height: 1.3;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pr .chip {
+  align-self: flex-start; margin-top: 10px; font-size: 24px; font-weight: 800;
+  background: rgba(255, 255, 255, 0.1); border: 2px dashed rgba(255, 255, 255, 0.35);
+  padding: 4px 14px; border-radius: 8px; overflow-wrap: anywhere;
+}
+.pr .qr {
+  flex: none; background: #fff; color: #111; padding: 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.pr .qr img { width: var(--pr-qr); height: var(--pr-qr); image-rendering: pixelated; display: block; }
+.pr .qr span { font-size: 16px; font-weight: 700; margin-top: 4px; }

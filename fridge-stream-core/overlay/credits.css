@@ -229,6 +229,17 @@ body.align-left .rule { margin-left: 0; }
   margin-left: 0.35em;
 }
 
+/* Merch & sponsors near the end of the roll (credits.js promoBlock) */
+.promo-credits { margin-top: 40px; }
+.promo-credit { margin: 6px 0 14px; }
+.promo-name { font-size: calc(var(--name-size, 22px) * 1.25); }
+.promo-sub { font-size: 0.8em; opacity: 0.8; margin-top: 2px; }
+.promo-ad {
+  display: inline-block; font-size: 0.55em; font-weight: 800; letter-spacing: 0.06em;
+  padding: 1px 6px; border-radius: 4px; vertical-align: middle;
+  background: #ffb347; color: #1a1200; text-shadow: none;
+}
+
 .footer {
   margin-top: 48px;
   font-size: var(--footer-size);

@@ -67,6 +67,7 @@ try:
     from core.local_guard import is_placeholder_token, resolve_admin_token
     from core.credits import CreditsEngine
     from core.highlights import HighlightBoard
+    from core.promos import PromoBoard
     from core.tts import TtsEngine
     from core.avatar_store import AvatarStore
     from core.media_library import default_library
@@ -203,6 +204,18 @@ class StreamCore:
         self.highlights.on_change = self._send_highlight
         self.highlights.on_featured = self._credits_featured
         self.state.highlights = self.highlights
+        # Merch & sponsors (core/promos.py): the streamer's merch and sponsors on the promo overlay
+        # (by itself on a timer while live, or from the Live card), !merch / !sponsor, the end
+        # credits' "Sponsored by" / "Merch" sections and the companion bot's /merch /sponsor.
+        self.promos = PromoBoard(config)
+        self.promos.on_change = self._send_promo
+        self.promos.on_chat = self._promo_chat
+        self.promos.on_note = lambda text: self.bus.note("command", text)
+        self.promos.busy = self._promo_busy
+        self.promos.picture_url = lambda name: default_library().url(name) or ""
+        self.state.promos = self.promos
+        # end of the alert on screen now (unix s; _on_alert sets it): promos wait for it
+        self._alert_until = 0.0
         # Game plugins (plugins/<id>/): loaded now so their routes exist, started in start()
         self.plugins = PluginManager(
             get_config=lambda: self.state.config or self.config,
@@ -335,9 +348,13 @@ class StreamCore:
             heartbeat=self._companion_heartbeat,
             snapshot=self._companion_snapshot,
             chat_after=self.store.chat_after,
+            # Merch & sponsors for the companion's /merch and /sponsor (core/promos.py)
+            promos=lambda: self.promos.companion_list(),
         )
         self.store.on_chat_cleared = self.companion.chat_cleared
         self.state.companion = self.companion
+        # promos: "is the streamer live, and for how long" (seconds) for the rotation's timer
+        self.promos.live_for = self._promo_live_for
         # Chat moments (core/chat_moments.py): a sudden burst of chat during a stream goes to the companion
         # bot for its after-stream recap; with moments.twitch_clips on, Twitch makes a clip of it too
         from core.chat_moments import ChatMoments
@@ -420,6 +437,8 @@ class StreamCore:
         self._games_task = asyncio.create_task(self._games_loop(), name="chat-games")
         # Highlighted message auto-hide (highlight.hold_sec)
         self._highlight_task = asyncio.create_task(self.highlights.run(self._stop), name="highlight-timer")
+        # Merch & sponsors timer: hides a promo after show_sec, runs the rotation (promos.rotation)
+        self._promo_task = asyncio.create_task(self.promos.run(self._stop), name="promo-timer")
         # Text-to-speech worker: one line at a time; re-checks a "down" server every 30 s
         self._tts_task = asyncio.create_task(self.tts.run(self._stop), name="tts-worker")
         # Video requests: watch Stream Rooms' "video ended" count (play_on: rooms); Discord bot login
@@ -576,6 +595,8 @@ class StreamCore:
         self.refresh_command_groups()
         self.apply_credits_config()
         self.plugins.apply_config(self.config)
+        # Merch & sponsors (a hand edit of the promos: block in config.yaml)
+        self.promos.configure(self.config)
 
     async def _config_watch_loop(self) -> None:
         """Pick up hand edits to config.yaml (Notepad, wizard.py) without a restart."""
@@ -665,7 +686,12 @@ class StreamCore:
     def _credits_extra(self) -> dict:
         """Chat games bits for the end credits: regulars' titles and tonight's rating."""
         games = self.chat_games
-        out = {"titles": {}, "rating_line": ""}
+        out = {"titles": {}, "rating_line": "", "promos": []}
+        try:
+            # Merch & sponsors: "Sponsored by" / "Merch" near the end of the roll (core/promos.py)
+            out["promos"] = self.promos.credits_list()
+        except Exception:
+            log.exception("credits promos failed")
         try:
             for c in self.credits.chatters.values():
                 t = games.title_by_name(c.platform, c.username)
@@ -741,6 +767,12 @@ class StreamCore:
             self._highlight_task.cancel()
             try:
                 await self._highlight_task
+            except asyncio.CancelledError:
+                pass
+        if getattr(self, "_promo_task", None):
+            self._promo_task.cancel()
+            try:
+                await self._promo_task
             except asyncio.CancelledError:
                 pass
         if getattr(self, "_config_watch_task", None):
@@ -920,8 +952,20 @@ class StreamCore:
         name = (event.command_name or "").lower() if is_cmd else ""
         router_owns = bool(is_cmd and (name == "permit" or self.router.find(name)))
         taken = False
+        if not is_cmd:
+            # Merch & sponsors: a timed chat post waits for promos.limits.chat_min_lines new lines
+            self.promos.note_chat()
+        elif not router_owns:
+            # !merch / !sponsor (core/promos.py; the words are settings on the Merch & sponsors page)
+            taken, answer = self.promos.handle_command(name)
+            if answer:
+                await self.bus.publish_reply(ChatReply(
+                    platform=event.platform, message=answer,
+                    reply_to_user=event.user.display_name or event.user.username,
+                    reply_to_message_id=event.message_id, target_platform=event.platform,
+                    source="promo"))
         # !tts (core/tts.py handle_command): read the chatter's message aloud, for points
-        if is_cmd and not router_owns:
+        if is_cmd and not router_owns and not taken:
             try:
                 taken, answer = await self.tts.handle_command(event)
                 if answer:
@@ -1109,6 +1153,41 @@ class StreamCore:
         gets the new roster."""
         if self.credits.feature(platform, username, display_name, quote) and self.state.ws_manager:
             self.state.ws_manager.push_roster(self.credits.snapshot)
+
+    async def _send_promo(self, state: dict) -> None:
+        """PromoBoard.on_change: a promo went on or off screen, or the settings changed. Sent to
+        every /ws client as {"type": "promo"}; /overlay/promo.html draws it."""
+        await self._ws_broadcast({"type": "promo", "data": state})
+
+    async def _promo_chat(self, text: str) -> None:
+        """PromoBoard.on_chat: post a promo line in every running chat (an announcement: no
+        target platform, so _reply_targets sends it everywhere; replies.<platform> modes apply)."""
+        from core.models import Platform
+        try:
+            plat = Platform(next(iter(self.adapters)))
+        except (StopIteration, ValueError):
+            plat = Platform.KICK
+        await self.bus.publish_reply(ChatReply(platform=plat, message=text, source="promo"))
+
+    def _promo_live_for(self):
+        """PromoBoard.live_for: seconds the stream has been live (core/stream_state.py), or None
+        when offline or dropped (the rotation only runs while really live)."""
+        st = self.stream.status()
+        if st.get("state") != "live":
+            return None
+        return float(st.get("length_sec") or 0)
+
+    def _promo_busy(self) -> str:
+        """PromoBoard.busy: what else is on screen now, so a rotation promo waits instead of
+        covering it: an alert still playing, a highlighted message, or the end credits roll
+        (Roll credits freezes the list, core/credits.py play.freeze)."""
+        if time.time() < self._alert_until:
+            return "alert"
+        if self.highlights.current is not None:
+            return "highlight"
+        if self.credits.enabled and self.credits.play.get("freeze"):
+            return "credits"
+        return ""
 
     async def _send_highlight(self, state: dict) -> None:
         """HighlightBoard.on_change: the highlight on screen or its queue changed. Sent to every
@@ -1781,6 +1860,13 @@ class StreamCore:
             voice = None
         if voice:
             payload["tts"] = voice
+        # Merch & sponsors: the promo rotation waits while this alert plays, and holds off a few
+        # minutes after a big one (raid, gift bomb, big paid message; core/promos.py is_big_alert)
+        try:
+            self._alert_until = max(self._alert_until, time.time() + float(payload.get("duration_ms") or 6000) / 1000.0)
+            self.promos.note_alert(payload)
+        except Exception:
+            log.exception("promo alert note failed")
         self.recent_alerts.append(payload)
         if len(self.recent_alerts) > self.recent_alerts_max:
             del self.recent_alerts[: -self.recent_alerts_max]
