@@ -8,6 +8,7 @@ Home: `core/store.py`. DB: `data/stream_core.db`.
 - [ ] Awards: `per_message` + `cooldown_sec` anti-spam.
 - [ ] Live sub / follow / gift alerts (adapter alerts, `source:"platform"`, never Alert-test ones) pay `points.sub_points` (sub + resub), `points.follow_points` (once per viewer, ledger `source=follow`), `points.gift_points` × qty to the gifter (YouTube `member` / `member_milestone` pay sub_points, `member_gift` pays gift_points × qty). YouTube Jewels gifts pay `points.jewels_points` (default 0 = off) per gift from their chat-made alert (`source:"chat"`, kind `jewels`) to the sender. `StreamCore._award_alert_points` → `Store.award_for_alert`; ledger `source` = alert kind. Name-only alerts (Kick) match the platform identity by username, else create a `name:<user>` identity that the viewer's first chat line claims. Hot-applied from Admin → Config.
 - [ ] Ledger lives in SQLite with the chat log — not a second database.
+- [ ] No lost or doubled points when two changes hit one viewer at once: `Store._award_in` writes (the `updated_at` "touch") BEFORE it reads the balance, so it holds the write lock like `_spend_points_sync`'s `BEGIN IMMEDIATE`. Tests: `tests/test_points_races.py`.
 - [ ] Admin token (`points.admin_token` / `X-Admin-Token`) still gates `/admin`.
 - [ ] Admin → Users & Points: search, adjust points, link cross-platform identities, export CSV.
 - [ ] Chat History tab is separate from the live overlay. `chat_log.enabled` default **false**.

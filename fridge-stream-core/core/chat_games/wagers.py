@@ -138,6 +138,26 @@ class Predict(Feature):
         if not ok:
             await self.g.reply(event, f"@{who} you have {bal} points.")
             return
+        # The spend waited on the database; a mod may have pressed lock / win / cancel meanwhile, or
+        # this viewer's other bet line may have landed first (audit 2026-11-20, finding 2). Re-check
+        # against the prediction as it is NOW. A bet saved onto a finished prediction would never be
+        # paid or refunded, so anything that no longer fits is given straight back.
+        if self.p is not p or p["state"] != "open":
+            await self.g.give(uid, amount, "prediction bet refund (too late)")
+            await self.g.reply(event, f"@{who} too late, bets are locked. Your {amount} points are back.")
+            return
+        mine = p["bets"].get(uk)
+        if mine and mine["option"] != opt:
+            await self.g.give(uid, amount, "prediction bet refund (other side)")
+            await self.g.reply(event, f"@{who} you're already on {p['options'][mine['option']]}.")
+            return
+        have = mine["amount"] if mine else 0
+        over = max(0, have + amount - c["max_bet"])  # two quick top-ups can pass max_bet together
+        if over:
+            await self.g.give(uid, over, "prediction bet refund (over max)")
+            amount -= over
+            if amount <= 0:
+                return
         p["bets"][uk] = {"uid": uid, "ref": user_ref(event.user), "option": opt, "amount": have + amount}
         await self.show()
 
@@ -486,18 +506,18 @@ class Heist(Feature):
         if wait > 0:
             await self.g.reply(event, f"@{who} the city is on alert — next heist in {int(wait // 60) + 1} min.")
             return
-        self.h = {"crew": {}, "ends": self.g.now() + c["join_sec"], "stake": 0}
+        self.h = mine = {"crew": {}, "ends": self.g.now() + c["join_sec"], "stake": 0}
         if await self._add(event, args[0], c):
             p = self.g.prefix()
             await self.g.announce(f"💼 @{who} is planning a heist! {p}{c['join_command']} <points> within "
                                   f"{int(c['join_sec'])}s to get in.")
-        else:
+        elif self.h is mine:  # only drop our own empty heist, never one that replaced it meanwhile
             self.h = None
 
     async def join(self, event: ChatEvent, args, c) -> None:
         """!join 50: join the forming crew. With no amount, uses the first member's stake."""
         who = speaker(event.user)
-        if not self.h:
+        if not self.h or self.h.get("done"):
             if not self.running:
                 await self.g.reply(event, f"@{who} no heist is forming. {self.g.prefix()}{c['command']} <points> starts one.")
             return
@@ -508,8 +528,15 @@ class Heist(Feature):
         await self._add(event, args[0] if args else str(self.h["stake"]), c)
 
     async def _add(self, event: ChatEvent, word: str, c) -> bool:
-        """Take the stake and add the chatter to the crew. False if the amount or balance is wrong."""
+        """Take the stake and add the chatter to the crew. False if the amount or balance is wrong.
+
+        Called by ``start`` (first member) and ``join``. The awaits below (user lookup, balance,
+        spend) wait on the database, and ``tick`` can end the join window during them; see the
+        re-check after the spend.
+        """
         who = speaker(event.user)
+        h = self.h  # the heist this chatter is joining; compared again after the spend
+        uk = user_key(event.user)
         uid = await self.g.uid(event.user)
         bal = await self.g.balance(uid)
         amount = parse_amount(word, bal, c["min_bet"], c["max_bet"])
@@ -520,8 +547,18 @@ class Heist(Feature):
         if not ok:
             await self.g.reply(event, f"@{who} you have {bal} points.")
             return False
-        self.h["crew"][user_key(event.user)] = {"uid": uid, "ref": user_ref(event.user), "stake": amount}
-        self.h["stake"] = self.h["stake"] or amount
+        # Audit 2026-11-20, finding 2: if the join window closed while the stake was being taken
+        # (tick marked it "done", set self.h to None, or a new heist formed), or this viewer's
+        # first !join already got in, the stake would be lost with no crew place. Give it back instead.
+        if h is None or self.h is not h or h.get("done"):
+            await self.g.give(uid, amount, "heist stake refund (too late)")
+            await self.g.reply(event, f"@{who} too late, the crew already left. Your {amount} points are back.")
+            return False
+        if uk in h["crew"]:
+            await self.g.give(uid, amount, "heist stake refund (already in)")
+            return False
+        h["crew"][uk] = {"uid": uid, "ref": user_ref(event.user), "stake": amount}
+        h["stake"] = h["stake"] or amount
         await self.show(c)
         return True
 
@@ -556,10 +593,14 @@ class Heist(Feature):
         """When join time ends, decide every result now, then tell the story over about 6 seconds
         (``g.later``). Stakes were already taken when people joined; only winners get paid.
         """
-        if not self.h or now < self.h["ends"]:
-            return
+        if not self.h or self.h.get("done") or now < self.h["ends"]:
+            return  # nothing forming, already decided (end() puts it back briefly), or still open
         c = self.g.cfg["heist"]
         h = self.h
+        # Closed from here on: the crew is frozen before the awaits below. join / _add check this
+        # flag, because self.h still points at this heist until the first await finishes and again
+        # while end() draws the final board.
+        h["done"] = True
         crew = h["crew"]
         n = len(crew)
         self.running = True
@@ -606,4 +647,4 @@ class Heist(Feature):
 
     def status(self):
         """Small summary for the admin page."""
-        return {"forming": bool(self.h), "crew": len(self.h["crew"]) if self.h else 0, "running": self.running}
+        return {"forming": bool(self.h) and not self.h.get("done"), "crew": len(self.h["crew"]) if self.h else 0, "running": self.running}

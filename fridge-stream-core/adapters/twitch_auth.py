@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
+from core.safe_write import write_text_atomic
+
 log = logging.getLogger("adapters.twitch_auth")
 
 # Stream Core's own public app on dev.twitch.tv (client type "Public": no secret exists).
@@ -375,7 +377,8 @@ class TwitchAuth:
                     self._path.unlink()
                 return
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(self._tok), encoding="utf-8")
+            # write-then-swap: a crash mid-save must not leave a cut-off file (= signed out)
+            write_text_atomic(self._path, json.dumps(self._tok))
         except OSError as e:
             log.debug("could not write %s: %s", self._path, e)
 

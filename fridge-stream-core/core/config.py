@@ -21,6 +21,7 @@ import yaml
 
 from core import plugin_manifest as _plugin_manifest
 from core.credits_theme import LOOK_DEFAULTS
+from core.safe_write import write_text_atomic
 
 from core.reactions import DEFAULT_REACTIONS as _REACTIONS_DEFAULTS
 
@@ -535,7 +536,8 @@ def save_config(data: dict, path: Path | str | None = None) -> Path:
         "# Edited by the admin Config UI or by hand.\n"
         "# Chat platform changes apply live; restart Stream Core for games and the port.\n\n"
     )
-    target.write_text(header + text, encoding="utf-8")
+    # write-then-swap: a crash mid-save must not leave an empty config.yaml (every platform off)
+    write_text_atomic(target, header + text)
     log.info("Saved config to %s", target)
     return target.resolve()
 
@@ -572,7 +574,8 @@ def save_commands(data: dict, path: Path | str | None = None) -> Path:
         target = ROOT / "config" / "commands.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data or {}, indent=2, ensure_ascii=False) + "\n"
-    target.write_text(text, encoding="utf-8")
+    # write-then-swap: a crash mid-save must not empty commands.json (all command groups lost)
+    write_text_atomic(target, text)
     log.info("Saved commands to %s", target)
     return target.resolve()
 
