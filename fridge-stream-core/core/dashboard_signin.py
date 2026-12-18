@@ -5,15 +5,17 @@ The admin token is the dashboard's password (points.admin_token, or the random o
 data/admin_token.txt, see core/local_guard.py). Beginners shouldn't have to find it, so Core
 offers three easier ways in. All three are in checklists/admin-hub.md:
 
-  1. Sign-in shortcuts. At every start main.announce_dashboard() writes the signed-in link
-     (``/admin/#token=...``) to data/Open dashboard.url and, when this Core sits in the workshop
-     folder (next to "START Stream Core.bat"), also to "Open Stream Core dashboard.url" beside that
-     .bat, where people actually look. Both hold the token, so both are git-ignored.
+  1. Sign-in shortcuts. At every start main.announce_dashboard() writes the sign-in link
+     (``/admin/#signin``, main.dashboard_link) to data/Open dashboard.url and, when this Core sits
+     in the workshop folder (next to "START Stream Core.bat"), also to "Open Stream Core
+     dashboard.url" beside that .bat, where people actually look. The link holds NO token: the page
+     runs way 3 by itself when it sees ``#signin``. (Before 2026-12-18 it held ``#token=...``, which
+     the browser kept in its history; each start overwrites old shortcut files.) Both stay git-ignored.
   2. Opening the dashboard at start. main._run() opens the signed-in link when core.open_dashboard
      is on, and also, whatever that setting says, until a browser on this PC has signed in once
      (the marker file below). So the first start after the install wizard always lands signed in.
-  3. "Sign in on this PC" on the token box (admin.js signInHere -> POST /api/admin/sign-in-here in
-     api/admin_routes.py). It hands the token only to Core's own dashboard page on this PC; see
+  3. "Sign in on this PC" on the token box, or a ``#signin`` link (admin.js signInHere -> POST
+     /api/admin/sign-in-here in api/admin_routes.py). It hands the token only to Core's own dashboard page on this PC; see
      sign_in_here_problem() for the checks. Anything that can make that request can already read
      data/admin_token.txt, so it opens no new door.
 """

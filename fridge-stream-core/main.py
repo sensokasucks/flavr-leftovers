@@ -99,6 +99,11 @@ log = logging.getLogger("main")
 # chat_log.keep_days: how often Core trims old Chat history lines (seconds)
 CHAT_TRIM_EVERY = 6 * 3600
 
+# Game commands waiting for one game's bridge (StreamCore._on_execute -> _game_worker). A full line
+# drops new commands for that game, with a Stream events note, instead of growing forever while a
+# bridge is slow or down (each try can take the 4 s timeout of core/plugin_api.py HttpGamePlugin).
+GAME_QUEUE_MAX = 200
+
 # Chat platforms Core can start, stop and reconnect while running
 # Where Core's replies go, per platform (config replies.kick / .twitch / .youtube); see
 # CoreApp._reply_mode. Keep in step with the dashboard's "Where Core's replies go" selects
@@ -734,7 +739,8 @@ class StreamCore:
                 log.exception("chat history trim failed")
 
     async def stop(self) -> None:
-        """Stop loops, save what is pending (chat games, credits, chat log), then adapters and games."""
+        """Stop loops, refund points held in open games and paid !tts lines, save what is pending
+        (chat games, credits, chat log), then adapters and games. Called once by _run's finally."""
         self._stop.set()
         if getattr(self, "_chat_trim_task", None):
             self._chat_trim_task.cancel()
@@ -755,6 +761,19 @@ class StreamCore:
             except asyncio.CancelledError:
                 pass
             self.chat_games.tick_save()
+        # Points held by things that live only in memory go back BEFORE the chat platforms and the
+        # points writer stop (helper scan 2026-12-17): open prediction bets, waiting duels, a heist
+        # crew still forming (core/chat_games ChatGames.close_for_stop) and paid !tts lines still
+        # waiting to be read (core/tts.py refund_waiting).
+        try:
+            await self.chat_games.close_for_stop()
+            self.chat_games.tick_save()
+        except Exception:
+            log.exception("chat games refund on stop failed")
+        try:
+            await self.tts.refund_waiting()
+        except Exception:
+            log.exception("tts refund on stop failed")
         try:
             await self.discord.stop()
         except Exception:
@@ -799,6 +818,13 @@ class StreamCore:
         except Exception:
             log.exception("chat writer stop failed")
         self.avatars.stop()
+        # game command workers (_game_queue) first: commands still waiting for a bridge are dropped
+        for task in list(getattr(self, "_game_workers", {}).values()):
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         for game in self.games.values():
             await game.stop()
         log.info("Stream Core stopped")
@@ -2013,7 +2039,15 @@ class StreamCore:
         await self.bus.publish_alert(payload)
 
     async def _on_execute(self, req: ExecuteRequest) -> None:
-        """A game command passed the router: send it to the plugin owning its group (else every game)."""
+        """A game command passed the router: queue it for the plugin owning its group (else every game).
+
+        Called through the EventBus from _on_chat, so it must not wait for a bridge: a slow or
+        unreachable bridge used to hold that platform's whole chat for up to 4 s per command
+        (helper scan 2026-12-17). Each game has its own line and worker (_game_queue /
+        _game_worker), so commands for one game still run in the order chat sent them, and a slow
+        game never holds up another. The dashboard's command tester (test_command) still calls
+        game.execute directly, because it shows the answer.
+        """
         # Fan-out to every registered game integration that claims this command group
         cmd_def = self.router.find(req.command_name)
         group = (cmd_def.group if cmd_def else "") or ""
@@ -2027,23 +2061,56 @@ class StreamCore:
 
         for name, game in targets:
             try:
-                result = await game.execute(req)
-                if result.get("success"):
-                    self.metrics.record_command()
-                    log.info("[%s] executed %s", name, req.command_name)
-                else:
-                    log.warning("[%s] execute failed: %s", name, result.get("error"))
-                    self.bus.note("error", f"{name}: {req.command_name} failed: {result.get('error') or 'no reason given'}")
-                reply_text = result.get("reply") if isinstance(result, dict) else None
-                if reply_text:
-                    await self.bus.publish_reply(ChatReply(
-                        platform=req.platform,
-                        message=str(reply_text),
-                        reply_to_user=(req.user.display_name or req.user.username) if req.user else "",
-                        target_platform=req.platform,
-                    ))
-            except Exception:
-                log.exception("[%s] execute error", name)
+                self._game_queue(name).put_nowait((game, req))
+            except asyncio.QueueFull:
+                log.warning("[%s] %d commands already waiting, dropped %s", name, GAME_QUEUE_MAX, req.command_name)
+                self.bus.note("error", f"{name}: too many commands waiting for the game, "
+                                       f"{req.command_name} dropped")
+
+    def _game_queue(self, name: str) -> "asyncio.Queue":
+        """The waiting line for game ``name``, starting its worker the first time (needs the running loop).
+
+        Lines and workers live in ``self._game_queues`` / ``self._game_workers``; stop() cancels the
+        workers before it stops the games (what is still waiting is dropped then).
+        """
+        queues = self.__dict__.setdefault("_game_queues", {})
+        workers = self.__dict__.setdefault("_game_workers", {})
+        q = queues.get(name)
+        if q is None:
+            q = queues[name] = asyncio.Queue(maxsize=GAME_QUEUE_MAX)
+            workers[name] = asyncio.create_task(self._game_worker(name, q), name=f"game-commands-{name}")
+        return q
+
+    async def _game_worker(self, name: str, q: "asyncio.Queue") -> None:
+        """Send game ``name``'s queued commands to its plugin one at a time, oldest first."""
+        while True:
+            game, req = await q.get()
+            try:
+                await self._run_game_command(name, game, req)
+            finally:
+                q.task_done()
+
+    async def _run_game_command(self, name: str, game, req: ExecuteRequest) -> None:
+        """One command to one game (from _game_worker): count it, note a failure in Stream events and
+        post the game's reply, if it sent one. Never raises."""
+        try:
+            result = await game.execute(req)
+            if result.get("success"):
+                self.metrics.record_command()
+                log.info("[%s] executed %s", name, req.command_name)
+            else:
+                log.warning("[%s] execute failed: %s", name, result.get("error"))
+                self.bus.note("error", f"{name}: {req.command_name} failed: {result.get('error') or 'no reason given'}")
+            reply_text = result.get("reply") if isinstance(result, dict) else None
+            if reply_text:
+                await self.bus.publish_reply(ChatReply(
+                    platform=req.platform,
+                    message=str(reply_text),
+                    reply_to_user=(req.user.display_name or req.user.username) if req.user else "",
+                    target_platform=req.platform,
+                ))
+        except Exception:
+            log.exception("[%s] execute error", name)
 
     async def _on_metrics(self, snap) -> None:
         """Every metrics snapshot (each 2 s): to each game, then a full ``update`` to the overlays."""
@@ -2174,10 +2241,18 @@ def mask_token(token: str) -> str:
     return (token[:4] + "…") if len(token) > 4 else "…"
 
 
-def dashboard_link(host: str, port: int, token: str) -> str:
-    """Dashboard URL with the token in the #fragment (never sent to the server or logged by it)."""
+def dashboard_link(host: str, port: int) -> str:
+    """Dashboard URL that signs in by itself: ``/admin/#signin``. Holds NO token.
+
+    The page (admin.js tokenFromLink) sees ``#signin``, drops it from the address and asks Core for
+    the token through POST /api/admin/sign-in-here, which only answers Core's own page on this PC
+    (core/dashboard_signin.sign_in_here_problem). Older links carried ``#token=<the token>``, and the
+    browser kept that in its history and address-bar suggestions (helper scan 2026-12-17); admin.js
+    still accepts such old links. ``host`` is Core's bind address (core.host); 0.0.0.0 / :: become
+    127.0.0.1 because sign-in-here only works on a loopback address anyway.
+    """
     shown = "127.0.0.1" if host in ("", "0.0.0.0", "::") else host
-    return f"http://{shown}:{port}/admin/#token={token}"
+    return f"http://{shown}:{port}/admin/#signin"
 
 
 def announce_dashboard(config: dict, host: str, port: int) -> str:
@@ -2185,8 +2260,9 @@ def announce_dashboard(config: dict, host: str, port: int) -> str:
 
     data/Open dashboard.url, and "Open Stream Core dashboard.url" beside START Stream Core.bat when
     Core sits in the workshop folder (core/dashboard_signin.write_shortcuts), open the dashboard
-    already signed in (the page stores the token and drops it from the address bar). Returns that
-    link, or "" without a token.
+    already signed in: the link is dashboard_link()'s ``#signin`` one, so neither the shortcut files
+    nor the browser history hold the token. Returns that link, or "" without a token (then there is
+    nothing to sign in with and _run opens nothing).
     """
     from core.dashboard_signin import write_shortcuts
 
@@ -2195,7 +2271,7 @@ def announce_dashboard(config: dict, host: str, port: int) -> str:
     if not token:
         log.error("No usable admin token — set points.admin_token in config.yaml")
         return ""
-    link = dashboard_link(host, port, token)
+    link = dashboard_link(host, port)
     where = "points.admin_token in config.yaml" if not is_placeholder_token(cfg_token) else "data/admin_token.txt"
     written = write_shortcuts(ROOT, link)
     if written:
@@ -2208,6 +2284,45 @@ def announce_dashboard(config: dict, host: str, port: int) -> str:
         link.split("#", 1)[0], saved, mask_token(token), where,
     )
     return link
+
+
+def install_stop_signals(loop: asyncio.AbstractEventLoop, stop_event: asyncio.Event) -> str:
+    """Make Ctrl+C (and SIGTERM / Ctrl+Break) set ``stop_event``, so _run's shutdown runs.
+
+    Called once by _run. Returns "loop" or "signal" (which way was used; for tests).
+
+    Linux / Mac: loop.add_signal_handler. Windows has no add_signal_handler, and the old code just
+    skipped it there, so Ctrl+C reached asyncio's own handler, which cancels _run in the middle:
+    core.stop() never ran, queued chat lines and points were dropped and nothing was closed (helper
+    scan 2026-12-17; the likely cause of the crash on quit). On Windows a plain signal.signal
+    handler hands the stop to the loop instead (call_soon_threadsafe). A SECOND Ctrl+C puts Python's
+    default handler back first, so pressing it again still breaks out if the shutdown hangs.
+    """
+    def _signal_handler():
+        log.info("Shutdown signal received")
+        stop_event.set()
+
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, _signal_handler)
+        return "loop"
+    except NotImplementedError:
+        pass   # Windows (ProactorEventLoop)
+
+    def _on_signal(signum, _frame):
+        # the next Ctrl+C is Python's again: KeyboardInterrupt, which _run's finally still survives
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        loop.call_soon_threadsafe(_signal_handler)
+
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):   # SIGBREAK = Ctrl+Break, Windows only
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            log.debug("Could not hook %s", name, exc_info=True)
+    return "signal"
 
 
 async def _open_when_up(server, link: str) -> None:
@@ -2264,13 +2379,9 @@ async def _run() -> None:
     server = uvicorn.Server(uvi_config)
     debug_log.attach("uvicorn")   # (uvicorn's own lines don't reach the root logger)
 
-    # Graceful shutdown on SIGINT/SIGTERM
+    # Graceful shutdown on SIGINT/SIGTERM (and on Windows too: install_stop_signals)
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
-
-    def _signal_handler():
-        log.info("Shutdown signal received")
-        stop_event.set()
 
     restart = {"wanted": False}
 
@@ -2283,14 +2394,44 @@ async def _run() -> None:
 
     core.state.request_restart = _request_restart
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, _signal_handler)
-        except NotImplementedError:
-            # Windows
-            pass
+    install_stop_signals(loop, stop_event)
 
     serve_task = asyncio.create_task(server.serve())
+    pending: set = {serve_task}   # what the finally cancels; _serve_until_stop keeps it current
+    # Everything from here on runs inside try / finally: whatever ends the wait below (a stop
+    # signal, the server ending, an error, or asyncio cancelling _run after a second Ctrl+C), the
+    # shutdown in the finally block still runs, so core.stop() saves and refunds what it must.
+    try:
+        await _serve_until_stop(core, app, config, server, serve_task, stop_event, signin_link,
+                                pending_out=pending)
+    finally:
+        server.should_exit = True
+        try:
+            await core.state.phone_server.stop()   # the phone door closes with Core
+        except Exception:
+            log.exception("phone remote stop failed")
+        try:
+            await core.stop()
+        except Exception:
+            log.exception("Stream Core stop failed")
+        if restart["wanted"]:
+            # free the port before the next Core binds it
+            try:
+                await asyncio.wait_for(serve_task, timeout=5)
+            except (asyncio.TimeoutError, Exception):
+                pass
+        for t in pending:
+            t.cancel()
+        debug_log.stop()   # closed normally: no "didn't close normally" note next start
+    return restart["wanted"]
+
+
+async def _serve_until_stop(core, app, config, server, serve_task, stop_event, signin_link,
+                            pending_out: set) -> None:
+    """The running part of _run: open the phone door if it was on, open the dashboard when wanted,
+    then wait until the web server ends or ``stop_event`` is set. Tasks still running at the end
+    are added to ``pending_out`` for _run's finally to cancel. Only _run calls this.
+    """
 
     # Phone remote (api/phone_server.py): the paired phones' own door on the home network, port
     # 3860, only while switched on. With "Turn off when Core closes" (stop_on_exit) it always
@@ -2319,27 +2460,13 @@ async def _run() -> None:
     if signin_link and should_open_at_start(config, ROOT):
         asyncio.create_task(_open_when_up(server, signin_link))
 
-    done, pending = await asyncio.wait(
+    pending_out.add(stop_task)
+    _done, pending = await asyncio.wait(
         [serve_task, stop_task],
         return_when=asyncio.FIRST_COMPLETED,
     )
-
-    server.should_exit = True
-    try:
-        await core.state.phone_server.stop()   # the phone door closes with Core
-    except Exception:
-        log.exception("phone remote stop failed")
-    await core.stop()
-    if restart["wanted"]:
-        # free the port before the next Core binds it
-        try:
-            await asyncio.wait_for(serve_task, timeout=5)
-        except (asyncio.TimeoutError, Exception):
-            pass
-    for t in pending:
-        t.cancel()
-    debug_log.stop()   # closed normally: no "didn't close normally" note next start
-    return restart["wanted"]
+    pending_out.clear()
+    pending_out.update(pending)
 
 
 def main():

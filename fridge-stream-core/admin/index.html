@@ -2150,6 +2150,7 @@
           <label>Client Secret
             <input id="cfg-kick-client-secret" type="password" autocomplete="off" placeholder="from your Kick app" />
           </label>
+          <label class="check" id="cfg-kick-client-secret-clear-row" hidden><input id="cfg-kick-client-secret-clear" type="checkbox" /> Remove the saved one</label>
           <div class="tw-auth-code" id="kick-auth-wait" hidden>
             <p>A Kick tab opened. Press <strong>Allow</strong> there. If no tab opened, <a id="kick-auth-link" href="#" target="_blank" rel="noopener">open Kick's sign-in page</a>.</p>
           </div>
@@ -2200,6 +2201,7 @@
           <label>Client Secret
             <input id="cfg-tw-client-secret" type="password" autocomplete="off" placeholder="none (public app)" />
           </label>
+          <label class="check" id="cfg-tw-client-secret-clear-row" hidden><input id="cfg-tw-client-secret-clear" type="checkbox" /> Remove the saved one</label>
         </details>
       </fieldset>
 
@@ -2218,8 +2220,9 @@
           <input id="cfg-yt-video" type="text" placeholder="youtube.com/watch?v=… or the ID" />
         </label>
         <label>API key (official mode)
-          <input id="cfg-yt-apikey" type="text" autocomplete="off" placeholder="AIza…" />
+          <input id="cfg-yt-apikey" type="password" autocomplete="off" placeholder="AIza…" />
         </label>
+          <label class="check" id="cfg-yt-apikey-clear-row" hidden><input id="cfg-yt-apikey-clear" type="checkbox" /> Remove the saved one</label>
         <label title="YouTube is read by asking for new chat every few seconds. Empty or 0 = as often as YouTube suggests.">Check for new chat every (seconds) <span class="field-help">Empty = what YouTube suggests (usually a few seconds). Official mode never goes faster than YouTube asks, and every check spends API quota, so slower makes the daily quota last longer.</span>
           <input id="cfg-yt-poll" type="number" min="0" max="30" step="0.5" placeholder="auto" />
         </label>
@@ -2249,6 +2252,7 @@
           <label>Client Secret
             <input id="cfg-yt-client-secret" type="password" autocomplete="off" placeholder="from your Google client" />
           </label>
+          <label class="check" id="cfg-yt-client-secret-clear-row" hidden><input id="cfg-yt-client-secret-clear" type="checkbox" /> Remove the saved one</label>
           <div class="tw-auth-code" id="yt-auth-code" hidden>
             <p>Go to <a id="yt-auth-link" href="https://www.google.com/device" target="_blank" rel="noopener">google.com/device</a> and enter this code:</p>
             <p class="tw-auth-digits" id="yt-auth-digits"></p>
@@ -2344,7 +2348,7 @@
         <label>Admin token <span class="field-help">Unlocks this dashboard</span>
           <span style="display:flex;gap:6px;align-items:center"><input id="cfg-pts-token" type="password" autocomplete="off" placeholder="empty = keep the current token" />
           <button type="button" id="cfg-pts-token-show" aria-pressed="false">Show</button>
-          <button type="button" id="cfg-pts-signin-copy" title="A link that opens this dashboard already signed in, for another browser on this PC (an OBS dock, for example). It contains the token: don't share it.">Copy sign-in link</button></span>
+          <button type="button" id="cfg-pts-signin-copy" title="A link that opens this dashboard already signed in, for another browser on this PC (an OBS dock, for example). It holds no token and only works on this PC.">Copy sign-in link</button></span>
         </label>
         <p class="hint" id="cfg-pts-token-hint"></p>
       </fieldset>

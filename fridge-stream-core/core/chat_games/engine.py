@@ -478,6 +478,37 @@ class ChatGames:
         if self._dirty:
             self._save()
 
+    async def close_for_stop(self) -> int:
+        """Core is stopping (main.StreamCore.stop, after the games loop ended, before chat platforms
+        and the points writer stop). Points staked in games that only live in memory would vanish:
+
+        * every feature with ``refund_open()`` gives back what is still open (prediction bets,
+          waiting duels, a heist crew still forming), see wagers.py;
+        * timers already set (``later``: a decided heist's story and its hauls) run now instead of
+          never, so winners are still paid.
+
+        One chat line says so when anything came back. Returns the points refunded (hauls not counted).
+        """
+        back = 0
+        for f in self.features:
+            if hasattr(f, "refund_open"):
+                try:
+                    back += int(await f.refund_open() or 0)
+                except Exception:
+                    log.exception("%s refund on stop failed", f.KEY)
+        jobs, self._jobs = sorted(self._jobs), []
+        for _, _, fn in jobs:
+            try:
+                await fn()
+            except Exception:
+                log.exception("chat game timer failed on stop")
+        if back:
+            try:
+                await self.announce("Stream Core is stopping: open bets and stakes were refunded.")
+            except Exception:
+                log.exception("stop announcement failed")
+        return back
+
     # persistence (requests, moments, ratings, trivia progress) --------------
 
     def _path(self) -> Optional[Path]:
