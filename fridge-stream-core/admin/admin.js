@@ -51,7 +51,8 @@
   const $ = (id) => document.getElementById(id);
   const tokenKey = "stream_core_admin_token";
   // Plugin pages (#plg-...) are added after the page loads: remember where the address pointed
-  const bootHash = location.hash;
+  // (without the sign-in link's #signin / #token= part, which tokenFromLink below takes out)
+  const bootHash = /^#(?:signin|token=[^&]*)$/.test(location.hash || "") ? "" : location.hash;
   let bootLastTab = "";
   try { bootLastTab = (JSON.parse(localStorage.getItem("stream_core_admin_nav") || "{}") || {}).lastTab || ""; } catch (_) { /* none */ }
 
@@ -222,22 +223,35 @@
 
   // Token: the sign-in link and the token box in the top bar.
   // "change-me" is never accepted any more — paste the real token.
-  // A sign-in link (…/admin/#token=…, made by Core at start) stores the token and drops it
-  // from the address bar, so it doesn't stay on screen or in history.
+  // Core's sign-in link is …/admin/#signin (main.dashboard_link: the shortcuts, the page Core opens
+  // at start, Settings › Points "Copy sign-in link"). It holds no token: the page asks Core for it
+  // with signInHere() below, so the token never sits in the address bar or the browser history.
+  // Older links (…/admin/#token=…) still work: the token is stored and dropped from the address.
+  // Either way the marker is taken out of the address before the page routes on it.
+  let signInFromLink = false;
   (function tokenFromLink() {
-    const m = /(?:^#|&)token=([^&]+)/.exec(location.hash || "");
-    if (!m) return;
-    try {
-      localStorage.setItem(tokenKey, decodeURIComponent(m[1]).trim());
-    } catch (e) { /* storage blocked: the box below still works */ }
-    const rest = (location.hash || "").replace(/(^#|&)token=[^&]+/, "$1").replace(/^#&/, "#").replace(/^#$/, "");
-    history.replaceState(null, "", location.pathname + location.search + rest);
+    let hash = location.hash || "";
+    const m = /(?:^#|&)token=([^&]+)/.exec(hash);
+    if (m) {
+      try {
+        localStorage.setItem(tokenKey, decodeURIComponent(m[1]).trim());
+      } catch (e) { /* storage blocked: the box below still works */ }
+      hash = hash.replace(/(^#|&)token=[^&]+/, "$1");
+    }
+    if (/(?:^#|&)signin(?=&|$)/.test(hash)) {
+      signInFromLink = true;
+      hash = hash.replace(/(^#|&)signin(?=&|$)/, "$1");
+    }
+    if (hash === location.hash) return;
+    hash = hash.replace(/^#&/, "#").replace(/&$/, "").replace(/^#$/, "");
+    history.replaceState(null, "", location.pathname + location.search + hash);
   })();
   $("token").value = localStorage.getItem(tokenKey) || "";
 
   // "Sign in on this PC": Core hands its token to its own dashboard page on its own PC
   // (POST /api/admin/sign-in-here, checks in core/dashboard_signin.py), then the page carries on
   // as if the token had been pasted and saved. Elsewhere Core says why it can't, in the status line.
+  // Also run once at load when the address said #signin (tokenFromLink above).
   async function signInHere() {
     try {
       const res = await fetch("/api/admin/sign-in-here", { method: "POST" });
@@ -270,6 +284,8 @@
       initIntegrationsTab(true);
     }
   };
+  // the #signin link: sign in now that "Save token" (which signInHere presses) has its handler
+  if (signInFromLink) signInHere();
 
   // ------------------------------------------------------------------
   // Navigation: flat sidebar -> page -> (optional) sub-page pills.
@@ -4611,7 +4627,11 @@
       (f.upper ? ' data-upper="1"' : "");
     const label = escapeHtml(f.label || f.key);
     const help = f.help ? ` <span class="field-help">${escapeHtml(f.help)}</span>` : "";
-    const ph = f.placeholder != null ? ` placeholder="${escapeHtml(String(f.placeholder))}"` : "";
+    // a saved secret never comes back from GET /config (core/config_secrets.py): say it is saved;
+    // leaving the box empty keeps it
+    const savedSecret = type === "password" && prefix === "cfg" && lastSecretsSet.includes(`${pid}.${f.key}`);
+    const ph = savedSecret ? ` placeholder="${escapeHtml(SAVED_SECRET_HINT)}"`
+      : f.placeholder != null ? ` placeholder="${escapeHtml(String(f.placeholder))}"` : "";
     if (type === "checkbox") {
       return `<label class="check"><input type="checkbox" ${attrs} ${value ? "checked" : ""} /> ${label}${help}</label>`;
     }
@@ -4818,6 +4838,39 @@
 
   let lastDefaults = null;
   let lastLoadedConfig = null;
+  // Dotted paths of the secrets config.yaml holds (GET /config "secrets_set"). Their values never
+  // reach this page (core/config_secrets.py); an empty box on Save keeps them.
+  let lastSecretsSet = [];
+  const SAVED_SECRET_HINT = "Saved (hidden). Type a new one to replace it.";
+  // The Settings form's secret boxes: input id -> config path. Each has a "<id>-clear-row" tick box
+  // ("<id>-clear") in index.html that removes the saved one on Save (PUT body clear_secrets).
+  const SECRET_BOXES = {
+    "cfg-kick-client-secret": "kick.client_secret",
+    "cfg-tw-client-secret": "twitch.client_secret",
+    "cfg-yt-apikey": "youtube.api_key",
+    "cfg-yt-client-secret": "youtube.client_secret",
+  };
+
+  /** Show which secret boxes hold a saved value (placeholder + the Remove tick box), from lastSecretsSet. */
+  function markSavedSecrets() {
+    for (const [id, path] of Object.entries(SECRET_BOXES)) {
+      const box = $(id);
+      if (!box) continue;
+      if (box.dataset.ph === undefined) box.dataset.ph = box.getAttribute("placeholder") || "";
+      const saved = lastSecretsSet.includes(path);
+      box.placeholder = saved ? SAVED_SECRET_HINT : box.dataset.ph;
+      const row = $(id + "-clear-row");
+      if (row) row.hidden = !saved;
+      if ($(id + "-clear")) $(id + "-clear").checked = false;
+    }
+  }
+
+  /** The ticked "Remove the saved one" boxes, as config paths for PUT /config clear_secrets. */
+  function secretsToClear() {
+    return Object.entries(SECRET_BOXES)
+      .filter(([id]) => $(id + "-clear") && $(id + "-clear").checked)
+      .map(([, path]) => path);
+  }
   let commandsState = {}; // name -> def
   let selectedCmd = null;
   let groupsState = []; // catalog rows from API
@@ -4875,7 +4928,7 @@
     $("cfg-tw-paid").checked = tw.paid_events !== false;
     $("cfg-tw-client-id").value = tw.client_id ?? "";
     $("cfg-tw-client-secret").value = tw.client_secret ?? "";
-    if (tw.client_id || tw.client_secret) document.querySelector(".tw-advanced").open = true;
+    if (tw.client_id || tw.client_secret || lastSecretsSet.includes("twitch.client_secret")) document.querySelector(".tw-advanced").open = true;
     loadTwitchAuth();
     loadAvatarSettings();
 
@@ -4919,6 +4972,7 @@
     $("cfg-yt-poll").value = Number(yt.poll_interval_sec) > 0 ? yt.poll_interval_sec : "";
     $("cfg-yt-client-id").value = yt.client_id ?? "";
     $("cfg-yt-client-secret").value = yt.client_secret ?? "";
+    markSavedSecrets();
     loadYouTubeAuth();
 
     // Where Core's replies go (replies.<platform>: auto / chat / overlay / both, main.py _reply_mode)
@@ -5370,6 +5424,7 @@
     try {
       await loadPlugins();
       const data = await api("/api/admin/config");
+      lastSecretsSet = Array.isArray(data.secrets_set) ? data.secrets_set : [];
       fillConfigForm(data.config, data.defaults);
       const paths = $("config-paths");
       if (paths) {
@@ -5479,9 +5534,16 @@
       const newToken = String(((config.points || {}).admin_token) || "").trim();
       const res = await api("/api/admin/config", {
         method: "PUT",
-        body: JSON.stringify({ config }),
+        body: JSON.stringify({ config, clear_secrets: secretsToClear() }),
       });
       await saveAvatarSettings();     // its own endpoint; the config.yaml save leaves it alone
+      // secrets just typed or removed: empty their boxes again and show what is saved now
+      try {
+        const fresh = await api("/api/admin/config");
+        lastSecretsSet = Array.isArray(fresh.secrets_set) ? fresh.secrets_set : [];
+        Object.keys(SECRET_BOXES).forEach((id) => { if ($(id)) $(id).value = ""; });
+        markSavedSecrets();
+      } catch (_) { /* the save itself went through; Reload shows it */ }
       // points.admin_token applies as soon as it's saved: switch this page to it too, or every
       // call from here on would be refused with the old one
       if (newToken && newToken !== "change-me" && newToken !== token()) {
@@ -5510,17 +5572,16 @@
   }
   if ($("cfg-pts-token")) $("cfg-pts-token").addEventListener("input", syncTokenHint);
   // "Copy sign-in link": the same link as the "Open Stream Core dashboard" shortcut, for another
-  // browser on this PC (an OBS custom dock). Built from this page's saved token.
+  // browser on this PC (an OBS custom dock). Holds no token (see tokenFromLink).
   if ($("cfg-pts-signin-copy")) {
     $("cfg-pts-signin-copy").onclick = async () => {
-      const t = token();
-      if (!t) { setCfgStatus("Sign in first", false); return; }
-      const link = location.origin + "/admin/#token=" + encodeURIComponent(t);
+      // #signin, not the token (main.dashboard_link): it only signs in on this PC
+      const link = location.origin + "/admin/#signin";
       try {
         await navigator.clipboard.writeText(link);
-        setCfgStatus("Sign-in link copied. It contains the token: don't share it.", true);
+        setCfgStatus("Sign-in link copied. It holds no token and only signs in on this PC.", true);
       } catch (_) {
-        window.prompt("Copy this sign-in link (it contains the token: don't share it):", link);
+        window.prompt("Copy this sign-in link (it holds no token and only signs in on this PC):", link);
       }
     };
   }

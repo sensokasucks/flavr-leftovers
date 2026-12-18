@@ -12,6 +12,7 @@ manifests `core/plugin_manifest.py`, contract `core/plugin_api.py`. Spec: [docs/
 - [ ] Start order: a plugin starts after what its `after` names (ids or `provides` names) and stops before it. `ctx.service()` returns `None` when no provider runs; callers cope.
 - [ ] Plugin pages are served only from the plugin's own `pages/` folder (`/plugin-pages/<id>/...`, no `..`), appear in the menu only while the plugin runs, and use the admin token for every API call.
 - [ ] A plugin's own data goes in `ctx.db` (its own file), never new tables in Core's `stream_core.db`.
+- [ ] Game commands from chat are queued per game (`StreamCore._on_execute` → `_game_queue` / `_game_worker`, at most `GAME_QUEUE_MAX` waiting, then dropped with a Stream events note): chat never waits for a bridge, and one game's commands keep their order. stop() cancels the workers before the games stop.
 - [ ] `specials`: a core command whose `special` a plugin lists goes to that running plugin's `execute` (its `reply` is said); with the plugin off, nothing is said. Command group `aliases` and `config_moved_from` binds follow the plugin running.
 - [ ] No market code in Core: the market is the Gamer Stonks plugin (`ctx.service("market")`); `ctx.market` stays `None`.
 - [ ] Plugin ids can't take one of Core's own config section names.

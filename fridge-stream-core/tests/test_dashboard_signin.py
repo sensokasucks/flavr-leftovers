@@ -36,12 +36,14 @@ class ShortcutTests(unittest.TestCase):
             with mock.patch.object(main, "ROOT", core):
                 link = main.announce_dashboard(_deep_merge(DEFAULTS, {"points": {"admin_token": TOKEN}}), "127.0.0.1", 3850)
             for path in (core / "data" / "Open dashboard.url", Path(tmp) / "Open Stream Core dashboard.url"):
-                self.assertIn(f"URL={link}", path.read_text(encoding="utf-8"))
+                body = path.read_text(encoding="utf-8")
+                self.assertIn(f"URL={link}", body)
+                self.assertNotIn(TOKEN, body)   # #signin link, never the token
 
     def test_no_shortcut_outside_a_workshop_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             core = Path(tmp) / "fridge-stream-core"
-            written = dashboard_signin.write_shortcuts(core, "http://127.0.0.1:3850/admin/#token=x")
+            written = dashboard_signin.write_shortcuts(core, "http://127.0.0.1:3850/admin/#signin")
             self.assertEqual(written, [core / "data" / "Open dashboard.url"])
             self.assertFalse((Path(tmp) / "Open Stream Core dashboard.url").exists())
 
