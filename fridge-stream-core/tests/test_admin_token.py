@@ -75,9 +75,11 @@ class AnnounceTests(unittest.TestCase):
             self.assertNotIn(TOKEN, text)
             self.assertIn("http://127.0.0.1:3850/admin/", text)
             self.assertIn("tok-…", text)
-            self.assertEqual(link, f"http://127.0.0.1:3850/admin/#token={TOKEN}")
+            # the link signs in through sign-in-here: no token in it (helper scan 2026-12-17)
+            self.assertEqual(link, "http://127.0.0.1:3850/admin/#signin")
             shortcut = (Path(tmp) / "data" / "Open dashboard.url").read_text(encoding="utf-8")
             self.assertIn(f"URL={link}", shortcut)
+            self.assertNotIn(TOKEN, shortcut)
 
 
 if __name__ == "__main__":

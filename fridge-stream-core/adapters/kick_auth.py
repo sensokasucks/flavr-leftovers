@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlencode
 
+from core.safe_write import write_text_atomic
+
 log = logging.getLogger("adapters.kick_auth")
 
 # What the sign-in asks for: who signed in (to know which channel to post in) and posting
@@ -445,8 +447,9 @@ class KickAuth:
                 if self._path.exists():
                     self._path.unlink()
                 return
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(self._tok), encoding="utf-8")
+            # write-then-swap (core/safe_write.py), like twitch_auth: a crash mid-save must not
+            # leave a cut-off file, which reads as signed out (helper scan 2026-12-17)
+            write_text_atomic(self._path, json.dumps(self._tok))
         except OSError as e:
             log.debug("could not write %s: %s", self._path, e)
 

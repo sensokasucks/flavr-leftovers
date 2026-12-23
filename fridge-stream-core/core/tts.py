@@ -710,6 +710,19 @@ class TtsEngine:
         self._log("clear", "", "skipped", f"Clear pressed ({len(dropped)} waiting dropped)")
         return len(dropped)
 
+    async def refund_waiting(self) -> int:
+        """Core is stopping (main.StreamCore.stop): the waiting line lives only in memory, so give
+        every paid !tts line still in it its points back and drop it. Nothing is sent to the
+        overlays (they are closing too). Returns how many lines were refunded."""
+        dropped = list(self.pending)
+        self.pending.clear()
+        paid = 0
+        for job in dropped:
+            if job.refund:
+                paid += 1
+            await self._refund(job, "Core stopped")
+        return paid
+
     async def replay(self, missed_id: Optional[int] = None) -> int:
         """Put missed lines back in the queue (one by id, or all with None). Returns how many."""
         picked = [m for m in self.missed if missed_id is None or m["id"] == missed_id]

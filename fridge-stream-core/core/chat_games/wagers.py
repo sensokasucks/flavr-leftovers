@@ -250,6 +250,20 @@ class Predict(Feature):
         self.p = None
         return {"ok": True}
 
+    async def refund_open(self) -> int:
+        """Core is stopping (ChatGames.close_for_stop): give back every bet of a prediction that is
+        still open or locked, quietly (the engine sends one chat line for all games). The prediction
+        lives only in memory, so without this the points would be gone. Returns the points given back."""
+        p, self.p = self.p, None
+        if not p or p["state"] not in ("open", "locked"):
+            return 0
+        p["state"] = "done"
+        back = 0
+        for b in p["bets"].values():
+            await self.g.give(b["uid"], b["amount"], "prediction refund (Core stopped)")
+            back += b["amount"]
+        return back
+
     async def tick(self, now: float) -> None:
         """Auto-lock when ``auto_lock_sec`` has passed."""
         p = self.p
@@ -359,6 +373,15 @@ class Duel(Feature):
         if not ok:
             await self.g.reply(event, f"@{who} you need {d['amount']} points (you have {bal}).")
             return
+        # The spend waited on the database. Meanwhile ``tick`` may have expired this duel (and
+        # refunded the challenger), the target may have declined, or a second !accept line may
+        # have taken it. Paying the pot then would create points out of nothing (helper scan
+        # 2026-12-17: 200 staked became 250). Only the line that still finds THIS duel waiting
+        # goes on; any other gives its stake straight back.
+        if self.pending.get(k) is not d:
+            await self.g.give(uid, d["amount"], "duel stake refund (too late)")
+            await self.g.reply(event, f"@{who} too late, that duel is over. Your {d['amount']} points are back.")
+            return
         self.pending.pop(k, None)
         me = user_ref(event.user)
         if self.g.rng.random() < 0.5:
@@ -381,6 +404,16 @@ class Duel(Feature):
         await self.g.give(d["uid"], d["amount"], "duel declined")
         await self.g.reply(event, f"@{d['from']['display_name'].lstrip('@')} @{speaker(event.user)} "
                                   f"declined the duel. Points refunded.")
+
+    async def refund_open(self) -> int:
+        """Core is stopping (ChatGames.close_for_stop): give every waiting challenger their stake
+        back, quietly. Returns the points given back."""
+        waiting, self.pending = self.pending, {}
+        back = 0
+        for d in waiting.values():
+            await self.g.give(d["uid"], d["amount"], "duel refund (Core stopped)")
+            back += d["amount"]
+        return back
 
     async def tick(self, now: float) -> None:
         """Refund duels nobody answered in time."""
@@ -644,6 +677,22 @@ class Heist(Feature):
         self.h = None
         self.g.later(3, middle)
         self.g.later(6, end)
+
+    async def refund_open(self) -> int:
+        """Core is stopping (ChatGames.close_for_stop): a crew still forming gets its stakes back,
+        quietly. A heist already decided (``running``) is not refunded: its results are fixed and
+        the engine runs its pending story timers (which pay the hauls) right after this.
+        Returns the points given back."""
+        h = self.h
+        if not h or h.get("done"):
+            return 0
+        h["done"] = True          # a late !join that is still waiting on its spend refunds itself
+        self.h = None
+        back = 0
+        for m in h["crew"].values():
+            await self.g.give(m["uid"], m["stake"], "heist refund (Core stopped)")
+            back += m["stake"]
+        return back
 
     def status(self):
         """Small summary for the admin page."""

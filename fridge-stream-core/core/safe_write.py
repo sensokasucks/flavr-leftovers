@@ -6,8 +6,9 @@ the real file in one step (``os.replace``, atomic on Windows and Linux). A crash
 power cut mid-save leaves either the old file or the new one, never half of one.
 
 Used by (audit 2026-11-20, finding 4): ``core/config.py`` (``save_config`` -> config/config.yaml,
-``save_commands`` -> config/commands.json) and ``adapters/twitch_auth.py`` (the Twitch sign-in token
-file). Thirteen older modules still do the same thing by hand with ``tmp.replace(path)``; they can
+``save_commands`` -> config/commands.json), and the Twitch, Kick and YouTube sign-in token files
+(``adapters/twitch_auth.py``, ``kick_auth.py``, ``youtube_auth.py``; the last two since the helper
+scan of 2026-12-17). Thirteen older modules still do the same thing by hand with ``tmp.replace(path)``; they can
 move to this helper later (audit finding 10), nothing else needs to change for that.
 """
 

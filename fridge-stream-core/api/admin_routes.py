@@ -42,6 +42,7 @@ from core.config import (
 )
 from core import plugin_manifest
 from core.command_groups import catalog_status
+from core.config_secrets import hide_secrets, keep_secrets
 from core.dashboard_signin import mark_signed_in, sign_in_here_problem
 from core.local_guard import is_placeholder_token, resolve_admin_token, token_matches
 from core.models import ChatEvent, ChatUser, Platform
@@ -112,9 +113,15 @@ class YouTubeVideoBody(BaseModel):
 
 
 class ConfigSaveBody(BaseModel):
-    """Full config dict as edited by the GUI. Written to config.yaml."""
+    """Full config dict as edited by the GUI. Written to config.yaml.
+
+    ``clear_secrets``: dotted paths of saved secrets to remove (the Settings form's "Remove the
+    saved one" boxes). Any other secret that comes back empty keeps its saved value
+    (core/config_secrets.keep_secrets), because GET /config never sends secrets.
+    """
 
     config: Dict[str, Any]
+    clear_secrets: List[str] = []
 
 
 class CommandsSaveBody(BaseModel):
@@ -801,13 +808,18 @@ def create_admin_router(core_state) -> APIRouter:
         """
         Return the effective config (defaults merged with file) plus
         file paths so the UI can show where it will save.
+
+        Saved secrets are NOT sent (core/config_secrets.hide_secrets): their fields come back ""
+        and ``secrets_set`` lists the dotted paths that hold one, for the form's "Saved (hidden)".
         """
         _auth(x_admin_token)
         # Prefer live in-memory config so the form matches the running process
         live = getattr(core_state, "config", None) or load_config()
+        shown, secrets_set = hide_secrets(live)
         cfg_path, cmd_path = config_file_info()
         return {
-            "config": live,
+            "config": shown,
+            "secrets_set": secrets_set,
             "defaults": DEFAULTS,
             "config_path": cfg_path,
             "commands_path": cmd_path,
@@ -836,6 +848,9 @@ def create_admin_router(core_state) -> APIRouter:
         # value ("Reset form to defaults", a cleared box) keeps the token in use, or every
         # dashboard page would be locked out on the next call.
         keep_admin_token(incoming, live)
+        # Secrets were never sent to the form (GET /config), so an empty one means "keep it";
+        # only the ones ticked "Remove the saved one" are emptied (core/config_secrets.py)
+        keep_secrets(incoming, live, body.clear_secrets)
         clean_platform_fields(incoming)
         # Reactions / chat games / picture settings are owned by their own pages; a stale form copy must not undo them
         for owned in ("reactions", "chat_games", "avatars", "red_flags"):
