@@ -84,7 +84,8 @@ class Shop(BasePlugin):
 BANK = {"id": "bank", "name": "Bank", "core_api": 2, "category": "feature", "entry": "plugin:Bank",
         "provides": ["ledger"], "config_moved_from": ["oldbank"], "specials": ["bank_balance"],
         "command_group": {"description": "Bank", "aliases": ["oldbank"]},
-        "pages": [{"id": "main", "title": "Bank", "file": "pages/index.html", "nav": "On stream"}]}
+        "pages": [{"id": "main", "title": "Bank", "file": "pages/index.html", "nav": "On stream"}],
+        "live_cards": [{"id": "quick", "title": "Bank buttons", "file": "pages/index.html"}]}
 # "aaa" sorts first, so only "after" puts it behind the bank
 SHOP = {"id": "aaa", "core_api": 2, "entry": "plugin:Shop", "after": ["ledger"]}
 
@@ -116,6 +117,11 @@ class FeatureTests(TempPluginsDir):
             "selfmove": ({"config_moved_from": ["selfmove"]}, "own id"),
             "badspecial": ({"specials": ["Bad Name"]}, "specials"),
             "badalias": ({"command_group": {"aliases": "x"}}, "aliases"),
+            "badcard": ({"live_cards": [{"id": "x", "file": "pages/missing.html"}]}, "live_cards[0] file"),
+            "cardescape": ({"live_cards": [{"id": "x", "file": "pages/../plugin.json"}]}, "live_cards[0] file"),
+            "carddup": ({"live_cards": [{"id": "x", "file": "pages/a.html"}, {"id": "x", "file": "pages/a.html"}]},
+                        "live_cards[1] needs a unique id"),
+            "cardlist": ({"live_cards": {"id": "x"}}, "live_cards must be a list"),
         }
         for pid, (extra, words) in cases.items():
             _write_plugin(self.base, pid, {"id": pid, "kind": "http", "http": {}, **extra}, {"pages/a.html": "x"})
@@ -202,6 +208,11 @@ class FeatureTests(TempPluginsDir):
         self.assertEqual(rows["bank"]["category"], "feature")
         self.assertEqual(rows["bank"]["pages"][0]["url"], "/plugin-pages/bank/index.html")
         self.assertEqual(rows["aaa"]["pages"], [])
+        # Live controls cards (plugin.json "live_cards"): same /plugin-pages/ address as pages
+        self.assertEqual(rows["bank"]["live_cards"],
+                         [{"id": "quick", "title": "Bank buttons", "file": "pages/index.html",
+                           "url": "/plugin-pages/bank/index.html"}])
+        self.assertEqual(rows["aaa"]["live_cards"], [])
 
     def test_pages_and_route_checks(self):
         from fastapi.testclient import TestClient

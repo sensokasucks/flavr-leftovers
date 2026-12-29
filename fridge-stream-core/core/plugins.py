@@ -367,6 +367,8 @@ class PluginManager:
                 "kind": m.kind,
                 "category": m.category,
                 "pages": [{**pg, "url": f"/plugin-pages/{pid}/{pg['file'][len('pages/'):]}"} for pg in m.pages],
+                # Live controls cards (plugin.json "live_cards"), served from the same pages/ folder
+                "live_cards": [{**c, "url": f"/plugin-pages/{pid}/{c['file'][len('pages/'):]}"} for c in m.live_cards],
                 "description": str(m.get("description") or ""),
                 "links": list(m.get("links") or []),
                 "settings": list(m.get("settings") or []),
@@ -382,7 +384,7 @@ class PluginManager:
         for m in self.broken:
             rows.append({
                 "id": m.id, "name": m.name, "version": str(m.get("version") or ""), "kind": m.kind,
-                "category": m.category, "pages": [],
+                "category": m.category, "pages": [], "live_cards": [],
                 "description": str(m.get("description") or ""), "links": [], "settings": [],
                 "market": None, "market_status": [], "values": {}, "configured_enabled": False,
                 "running": False, "error": m.error, "overlays": [], "status": {},
