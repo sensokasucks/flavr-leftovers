@@ -123,6 +123,20 @@ class PluginContext:
             log.exception("[%s] say failed", self.id)
             return False
 
+    async def stage(self, action: str, value: Any = None) -> bool:
+        """Send a stage command to Stream Rooms, e.g. ``await ctx.stage("curtain", "close")``
+        (value open / close / reveal / toggle; the VTube Studio plugin closes the curtain while the
+        streamer's face is lost). Same packet as the mods' !curtain (core/reactions.py send_stage).
+        Only "curtain" is allowed here. False when Stream Rooms isn't connected."""
+        fn = getattr(self.bus, "stage", None) if self.bus is not None else None
+        if not callable(fn) or action != "curtain" or value not in ("open", "close", "reveal", "toggle"):
+            return False
+        try:
+            return bool(await fn(action, value))
+        except Exception:
+            log.exception("[%s] stage failed", self.id)
+            return False
+
     async def alert(self, payload: dict) -> None:
         """Show an alert on the alerts overlay; ``payload`` is a core.alerts.build_alert(...) dict."""
         if self.bus is not None:

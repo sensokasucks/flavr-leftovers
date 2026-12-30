@@ -15,7 +15,7 @@ WebSocket protocol (same socket overlays use, ws://127.0.0.1:3850/ws)
     {"type":"reaction","data":{id, reaction, effect, params, count,
                                from:{platform,id,username,display_name,color,profile_image_url},
                                target:{type:"stage"|"user"|"guest", name} | null,
-                               route:"game"|"overlay", message, ts}}
+                               route:"game"|"overlay"|"plugin", message, ts}}
     {"type":"hello_ok","data":{protocol, effects_known}}     (to the game only)
     {"type":"game_overlay","data":{...}}                        (game → overlays)
 
@@ -838,6 +838,9 @@ class ReactionEngine:
         self.stats = {"fired": 0, "rejected": 0, "refunded": 0, "points_spent": 0}
         # Stream events feed hook: main.py sets this to bus.note(kind, text, platform)
         self.note: Optional[Callable[..., None]] = None
+        # The event bus (main.py sets it): plugins that listen with bus.on_reaction get a copy of
+        # every reaction sent, and play the ones nothing else can (route "plugin", see _route).
+        self.bus = None
 
     # ---------------- config helpers ----------------
 
@@ -1120,10 +1123,19 @@ class ReactionEngine:
         return {"type": "user", "name": name}, None, {}
 
     def _route(self, effect_id: str) -> Optional[str]:
-        """"game", "overlay" or None (nothing can play this effect now), from ``send_to``.
+        """"game", "overlay", "plugin" or None (nothing can play this effect now), from ``send_to``.
 
         "auto" prefers a connected game; the fallback overlay only plays effects marked overlay=True.
+        "plugin": neither can, but a plugin that plays reactions itself is ready (the VTube Studio
+        plugin, bus.on_reaction with ``ready``), so the reaction goes to it alone.
         """
+        route = self._route_core(effect_id)
+        if route is None and self.bus is not None and self.bus.reaction_player_ready():
+            return "plugin"
+        return route
+
+    def _route_core(self, effect_id: str) -> Optional[str]:
+        """The game / overlay choice of ``_route`` (send_to: game, overlay or auto)."""
         mode = self.cfg["send_to"]
         game = bool(self.game_clients)
         overlay_ok = any(e["id"] == effect_id and e.get("overlay") for e in EFFECT_CATALOG)
@@ -1341,10 +1353,21 @@ class ReactionEngine:
         return rid
 
     async def _deliver(self, payload: dict, route: str) -> bool:
-        """Send a reaction packet to every hello'd game socket, or broadcast it to the overlays.
+        """Send a reaction packet to every hello'd game socket, or broadcast it to the overlays,
+        then hand a copy to the plugins listening (bus.on_reaction: the VTube Studio plugin plays
+        it on the model too). Route "plugin": only those listeners; delivered when one played it.
 
         True when at least one receiver got it; a game socket that fails is dropped.
         """
+        sent = await self._deliver_core(payload, route) if route != "plugin" else False
+        if self.bus is not None and (sent or route == "plugin") and payload.get("type") == "reaction":
+            played = await self.bus.publish_reaction(payload.get("data") or {})
+            if route == "plugin":
+                sent = played > 0
+        return sent
+
+    async def _deliver_core(self, payload: dict, route: str) -> bool:
+        """The game socket / overlay part of ``_deliver``."""
         if route == "game":
             sent = False
             for ws in list(self.game_clients):
