@@ -625,3 +625,72 @@ class NewReactionTests(unittest.TestCase):
             await self.h.eng.on_client_message(ws, {"type": "reaction_result", "data": {"id": rid, "outcome": "dropped"}})
             self.assertEqual((await self.h.store.get_user(uid))["points"], 130)
         asyncio.run(go())
+
+
+class PluginListenerTests(unittest.TestCase):
+    """bus.on_reaction (core/event_bus.py): plugins get a copy of every reaction sent, and a plugin
+    that plays reactions itself (the VTube Studio plugin) takes the ones nothing else can show."""
+
+    def setUp(self):
+        from core.event_bus import EventBus
+        self.tmp = tempfile.TemporaryDirectory()
+        self.h = Harness(Path(self.tmp.name))
+        self.bus = EventBus()
+        self.h.eng.bus = self.bus
+        self.got = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _listen(self, ready=None, plays=True):
+        async def handler(data):
+            self.got.append(data)
+            return plays
+        self.bus.on_reaction(handler, ready)
+
+    def test_mirror_of_overlay_reaction(self):
+        self._listen()
+        self.h.set_entries(entry(), send_to="overlay")
+        run(self.h.eng.handle_chat(ev("!tomato")))
+        self.assertEqual(len(self.h.broadcasts), 1)
+        self.assertEqual(len(self.got), 1)
+        self.assertEqual(self.got[0]["effect"], "throw")
+        self.assertEqual(self.got[0]["route"], "overlay")
+
+    def test_plugin_route_when_nothing_else(self):
+        # send_to game without a game: refused unless a ready plugin can play it
+        self.h.set_entries(entry(), send_to="game")
+        run(self.h.eng.handle_chat(ev("!tomato")))
+        self.assertEqual(self.got, [])
+        self._listen(ready=lambda: True)
+        run(self.h.eng.handle_chat(ev("!tomato", user="bob")))
+        self.assertEqual(len(self.got), 1)
+        self.assertEqual(self.got[0]["route"], "plugin")
+        self.assertEqual(self.h.broadcasts, [])
+
+    def test_not_ready_plugin_gets_no_route(self):
+        self._listen(ready=lambda: False)
+        self.h.set_entries(entry(), send_to="game")
+        run(self.h.eng.handle_chat(ev("!tomato")))
+        self.assertEqual(self.got, [])
+
+    def test_plugin_that_did_not_play_is_not_delivered(self):
+        self._listen(ready=lambda: True, plays=False)
+        rid = run(self.h.eng.play("seat_swap"))       # an effect only a game (or a plugin) can play
+        self.assertIsNone(rid)
+        self.assertEqual(len(self.got), 1)
+
+    def test_ctx_stage_only_curtain(self):
+        from core.plugin_api import PluginContext
+        calls = []
+
+        async def stage(action, value):
+            calls.append((action, value))
+            return True
+        self.bus.stage = stage
+        ctx = PluginContext(id="x", folder=Path(self.tmp.name), root=Path(self.tmp.name),
+                            data_dir=Path(self.tmp.name), bus=self.bus)
+        self.assertTrue(run(ctx.stage("curtain", "close")))
+        self.assertFalse(run(ctx.stage("room", "lobby")))
+        self.assertFalse(run(ctx.stage("curtain", "explode")))
+        self.assertEqual(calls, [("curtain", "close")])

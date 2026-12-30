@@ -164,6 +164,8 @@ class MyGame(BasePlugin):
 | `ctx.activity(text, kind="game")` | add a line to the Live controls page's Stream events window ("game" by default, "error" for a problem the streamer should see) |
 | `await ctx.say(text, voice="")` | read `text` aloud on the alerts overlay through the streamer's TTS server (Setup → Read aloud (TTS)); returns False when TTS or its "Game plugins" trigger is off, or the line is filtered (blocked words). `voice` empty = the trigger's voice, else the main voice |
 | `ctx.broadcast` | send a WebSocket message to every overlay |
+| `await ctx.stage("curtain", value)` | open / close / reveal / toggle Stream Rooms' stage curtain (the mods' `!curtain`); False when Stream Rooms isn't connected. Only `"curtain"` is allowed. |
+| `ctx.bus.on_reaction(handler, ready=None)` | every chat reaction Core sends (🍅, `!tomato`, roses, FLASHBANG ...): `handler(data)` gets the same `data` Stream Rooms gets (`effect`, `params` with `object_image` {name, url, animated} when the object is a picture or a known emote, `from`, `target`, `count`, `route`). Give `ready` (a function returning True while the plugin can play reactions itself) to also receive the reactions nothing else can show: they then go to the plugins alone (route `"plugin"`), and count as delivered when a handler returns True. |
 
 Optional methods Core uses when they exist:
 

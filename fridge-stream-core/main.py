@@ -248,6 +248,10 @@ class StreamCore:
         )
         self.state.reactions = self.reactions
         self.reactions.note = self.bus.note
+        # Plugins hear every reaction (bus.on_reaction; the VTube Studio plugin plays them on the
+        # model) and may close / open Stream Rooms' curtain (ctx.stage -> bus.stage).
+        self.reactions.bus = self.bus
+        self.bus.stage = self.reactions.send_stage
         # Chat games + crowd moments (combos, hype, polls, predictions, slots, heists ...)
         self.chat_games = ChatGames(
             get_config=lambda: self.state.config or self.config,
