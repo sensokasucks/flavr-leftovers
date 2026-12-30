@@ -10,6 +10,8 @@
  * StreamCore.escapeHtml(s)    for building HTML from data
  * StreamCore.go(tab, sub)     open another dashboard page (e.g. "config", "games")
  * StreamCore.resize()         tell the dashboard the page height changed (also done on its own)
+ * StreamCore.showCard(on)     Live page cards (plugin.json "live_cards") only: show or hide the card
+ *                             around this page; it starts hidden (admin.js addPluginPages)
  */
 (function () {
   // Same localStorage keys as admin.js: keep the two files in step.
@@ -55,6 +57,11 @@
     else location.href = "/admin/#" + tab + (sub ? "/" + sub : "");
   }
 
+  // A Live page card shows only while its plugin says it has something to show (admin.js listens).
+  function showCard(on) {
+    if (inFrame) window.parent.postMessage({ type: "plugin-card-show", show: !!on }, location.origin);
+  }
+
   // Same look as the dashboard, high contrast included
   try {
     const pref = localStorage.getItem(hcKey);
@@ -68,5 +75,5 @@
     window.addEventListener("load", resize);
   }
 
-  window.StreamCore = { api, token, escapeHtml, go, resize };
+  window.StreamCore = { api, token, escapeHtml, go, resize, showCard };
 })();

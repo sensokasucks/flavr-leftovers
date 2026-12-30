@@ -4765,6 +4765,7 @@
     }
     const main = document.querySelector(".admin-main");
     let added = 0;
+    let cardsAdded = 0;
     list.filter((p) => p.running).forEach((p) => {
       (p.pages || []).forEach((pg) => {
         const tabId = "plg-" + slug(p.id) + "-" + slug(pg.id);
@@ -4793,7 +4794,29 @@
         main.appendChild(panel);
         added += 1;
       });
+      // plugin.json "live_cards": a card on the Live controls page showing the plugin's own small page.
+      // It starts hidden and appears only when that page says so (StreamCore.showCard(true) in
+      // plugin-page.js -> "plugin-card-show" below), e.g. only while VTube Studio is connected, so the
+      // Live page never shows a card for something that's off. Id live-plg-<plugin>-<card> lets
+      // Arrange (live-extras.js) keep its place; new cards go before Stream events.
+      (p.live_cards || []).forEach((c) => {
+        const cardId = "live-plg-" + slug(p.id) + "-" + slug(c.id);
+        const liveGrid = document.querySelector("#tab-live > .live-grid");
+        if (!liveGrid || $(cardId)) return;
+        const card = document.createElement("section");
+        card.className = "live-card plugin-live-card";
+        card.id = cardId;
+        card.hidden = true;
+        card.innerHTML = `<div class="live-card-head"><h3>${escapeHtml(c.title)}</h3></div>
+          <iframe class="plugin-card-frame" title="${escapeHtml(c.title)}" src="${escapeHtml(c.url)}"></iframe>`;
+        liveGrid.insertBefore(card, $("live-feed-card") && $("live-feed-card").parentElement === liveGrid ? $("live-feed-card") : null);
+        cardsAdded += 1;
+      });
     });
+    // put new Live cards where the saved Arrange layout wants them
+    if (cardsAdded && window.LiveExtras && window.LiveExtras.applyLayout) {
+      try { window.LiveExtras.applyLayout(); } catch (_) { /* layout is optional */ }
+    }
     if (!added) return;
     try { buildSearchIndex(); } catch (_) { /* search index is optional */ }
     const want = movedTab(decodeURIComponent((bootHash || "").replace(/^#/, "")).split("/")[0]);
@@ -4801,13 +4824,17 @@
     else if (!bootHash && movedTab(bootLastTab).startsWith("plg-") && $("tab-" + movedTab(bootLastTab))) activateTab(movedTab(bootLastTab));
   }
 
-  // Messages from plugin page frames (plugin-page.js): the page's height, and "open another
-  // dashboard page". Only from this origin and from one of our own frames.
+  // Messages from plugin page frames (plugin-page.js): the page's height, "open another
+  // dashboard page", and (Live page cards only) "show / hide my card". Only from this origin and
+  // from one of our own frames.
   window.addEventListener("message", (ev) => {
     if (ev.origin !== location.origin || !ev.data || typeof ev.data !== "object") return;
-    const frame = Array.from(document.querySelectorAll(".plugin-page-frame")).find((f) => f.contentWindow === ev.source);
+    const frame = Array.from(document.querySelectorAll(".plugin-page-frame, .plugin-card-frame")).find((f) => f.contentWindow === ev.source);
     if (!frame) return;
-    if (ev.data.type === "plugin-page-height") {
+    if (ev.data.type === "plugin-card-show") {
+      const card = frame.closest(".plugin-live-card");
+      if (card) card.hidden = !ev.data.show;
+    } else if (ev.data.type === "plugin-page-height") {
       const h = Number(ev.data.height);
       if (Number.isFinite(h) && h > 0) frame.style.height = Math.min(h + 4, 20000) + "px";
     } else if (ev.data.type === "plugin-page-go" && $("tab-" + String(ev.data.tab || ""))) {

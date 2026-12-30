@@ -110,6 +110,20 @@ class Manifest:
             })
         return out
 
+    @property
+    def live_cards(self) -> List[Dict[str, Any]]:
+        """The plugin's cards on the Live controls page ("live_cards" in plugin.json), fields filled in.
+        Drawn by admin.js addPluginPages while the plugin runs; each stays hidden until its own page
+        says StreamCore.showCard(true) (plugin-page.js), so a card shows only while its thing is connected."""
+        out = []
+        for c in self.data.get("live_cards") or []:
+            out.append({
+                "id": str(c["id"]),
+                "title": str(c.get("title") or self.name),
+                "file": str(c["file"]).replace("\\", "/").lstrip("/"),
+            })
+        return out
+
     def get(self, key: str, default: Any = None) -> Any:
         """A raw plugin.json value."""
         return self.data.get(key, default)
@@ -170,6 +184,27 @@ def _check_pages(pages: Any, folder: Path) -> str:
     return ""
 
 
+def _check_live_cards(cards: Any, folder: Path) -> str:
+    """"" when the "live_cards" list is valid (unique ids, files inside pages/), else the reason.
+    Same file rules as _check_pages: the card is served from /plugin-pages/<id>/ like a page."""
+    if cards is None:
+        return ""
+    if not isinstance(cards, list):
+        return "live_cards must be a list"
+    seen = set()
+    for i, c in enumerate(cards):
+        if not isinstance(c, dict):
+            return f"live_cards[{i}] must be an object"
+        cid = str(c.get("id") or "")
+        if not PAGE_ID_RE.match(cid) or cid in seen:
+            return f"live_cards[{i}] needs a unique id (lowercase letters, digits, - or _)"
+        seen.add(cid)
+        rel = str(c.get("file") or "").replace("\\", "/").lstrip("/")
+        if not rel.startswith("pages/") or ".." in rel.split("/") or not (folder / rel).is_file():
+            return f"live_cards[{i}] file must be an existing file in the plugin's pages/ folder"
+    return ""
+
+
 def validate(data: Any, folder: Path) -> str:
     """Empty string when the manifest is usable, else why not (shown on the plugin's card)."""
     if not isinstance(data, dict):
@@ -223,7 +258,7 @@ def validate(data: Any, folder: Path) -> str:
     for old in data.get("config_moved_from") or []:
         if old == pid:
             return "config_moved_from can't name the plugin's own id"
-    err = _check_pages(data.get("pages"), folder)
+    err = _check_pages(data.get("pages"), folder) or _check_live_cards(data.get("live_cards"), folder)
     if err:
         return err
     market = data.get("market")

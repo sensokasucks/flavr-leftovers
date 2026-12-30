@@ -85,6 +85,7 @@ name, and not one of Core's own config sections (`core`, `market`, `points` ...)
 | `provides` *(2)* | Names other plugins can ask for: `["market"]`. See *Plugins using each other*. |
 | `after` *(2)* | Plugin ids or `provides` names to start after, when installed: `["market"]`. They also stop before them. |
 | `pages` *(2)* | Its own dashboard pages: `{"id", "title", "file", "nav", "keywords"}`. See *Dashboard pages*. |
+| `live_cards` *(2)* | Small cards on the Live controls page: `{"id", "title", "file"}`. See *Live page cards*. |
 | `config_moved_from` *(2)* | Old config sections this plugin's settings used to live in: `["market"]`. See *Moving settings*. |
 | `entry` | python kind: `"module:ClassName"`, e.g. `"plugin:MinecraftIntegration"` for `plugin.py`. |
 | `config_defaults` | The plugin's block in `config.yaml`, filled in under whatever the user has. `enabled` is always forced to `false` by default (games are opt-in). |
@@ -238,8 +239,24 @@ page in a frame at `#plg-<id>-<page id>`. Start the page with:
 `plugin-page.js` gives the page the dashboard's look (high contrast too), keeps the frame as tall
 as the page, and offers `StreamCore.api(path, opts)` (fetch with this browser's admin token, JSON
 back, errors thrown), `StreamCore.token()`, `StreamCore.escapeHtml(text)`,
-`StreamCore.go(tab, sub)` (open another dashboard page) and `StreamCore.resize()`.
+`StreamCore.go(tab, sub)` (open another dashboard page), `StreamCore.resize()` and, for Live page
+cards, `StreamCore.showCard(on)`.
 The page talks to the plugin's own routes; protect them with `ctx.require_admin`.
+
+## Live page cards *(2)*
+
+```json
+"live_cards": [{"id": "quick", "title": "VTube Studio", "file": "pages/card.html"}]
+```
+
+A plugin can put a small card on **Live controls** (the page used mid-stream), for buttons the
+streamer presses while live. It is a page in the plugin's `pages/` folder, shown in a frame inside
+the card (`#live-plg-<id>-<card id>`) while the plugin is running, and **hidden until the page
+says** `StreamCore.showCard(true)`. Call `StreamCore.showCard(false)` when the thing behind it is
+off or not connected, so the Live page only shows cards that do something right now. The card
+follows the Live page's Arrange layout like Core's own cards. Settings belong on the plugin's own
+page (`pages`), not on the card; a card links there with `StreamCore.go("plg-<id>-<page id>")`.
+Older Cores ignore `live_cards`.
 
 ## Moving settings *(2)*
 
