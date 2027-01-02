@@ -5,6 +5,7 @@ round of 2027-01-02. The others have their tests next to the code they touch:
   * #5 merging two viewers keeps their stream attendance -> tests/test_busy_chat.py
   * #6 the command tester keeps its pretend admin right until the command has run (here)
   * #7 chatter picture redirects are checked hop by hop -> tests/test_avatar_store.py
+  * (helper scan 2026-12-17) stop() goes on past a failing step and closes the game plugins (here)
 
     python -m pytest tests/test_audit_leftovers.py -q
 """
@@ -45,6 +46,42 @@ class CommandTesterTests(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertEqual(seen, [True])                 # admin while the command ran
         self.assertEqual(perms.admins, set())          # and gone afterwards
+
+
+class StopTests(unittest.TestCase):
+    def test_one_failing_step_does_not_skip_the_rest(self):
+        """StreamCore.stop: the Discord bot's stop fails and a loop had died, yet the chat writer still saves and
+        the game plugins (with their own databases) are still stopped."""
+        from unittest import mock
+
+        async def died():
+            raise RuntimeError("loop crashed earlier")
+
+        async def scenario():
+            dead = asyncio.ensure_future(died())
+            await asyncio.sleep(0)
+            fake = mock.MagicMock()
+            fake._end_task = main.StreamCore._end_task
+            fake._stop_step = main.StreamCore._stop_step
+            fake._stop = asyncio.Event()
+            fake._metrics_task = dead
+            fake._chat_trim_task = fake._games_task = fake._highlight_task = None
+            fake._promo_task = fake._config_watch_task = fake._credits_task = None
+            fake._game_workers = {}
+            fake.adapters = {}
+            fake.games = {}
+            fake.chat_games.close_for_stop = mock.AsyncMock()
+            fake.tts.refund_waiting = mock.AsyncMock()
+            fake.discord.stop = mock.AsyncMock(side_effect=RuntimeError("Discord said no"))
+            fake.companion.stop = mock.AsyncMock()
+            fake.store.stop_writer = mock.AsyncMock()
+            fake.plugins.stop_all = mock.AsyncMock()
+            with mock.patch.object(main.log, "exception"):       # the two failures are logged, not shown here
+                await main.StreamCore.stop(fake)
+            fake.store.stop_writer.assert_awaited_once()
+            fake.plugins.stop_all.assert_awaited_once()
+            fake.companion.stop.assert_awaited_once()
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":

@@ -59,7 +59,8 @@ REM --- 3) Install / upgrade dependencies ---
 echo.
 echo Installing Python packages from requirements.txt ...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+REM --upgrade: an older install gets the newer floors of requirements.txt too (helper scan 2026-12-17)
+".venv\Scripts\python.exe" -m pip install --upgrade -r requirements.txt
 if errorlevel 1 (
   echo [ERROR] pip install failed.
   pause
