@@ -23,9 +23,17 @@ Dates are when the work landed in this tree.
 - **Saved secrets stay out of the dashboard page.** The Settings page no longer receives your Discord bot token, Kick / Twitch / Google client secrets, YouTube API key, TTS key or game passwords. A box with a saved one says "Saved (hidden)"; leave it empty to keep it, type a new one to replace it, or tick **Remove the saved one**. Code: `core/config_secrets.py`, `api/admin_routes.py`.
 - **A slow or switched-off game bridge no longer freezes chat.** Game commands wait in a line per game (up to 200), so chat, overlays and points keep going while a bridge takes its time (up to 4 seconds per command). Code: `main.py` (`_on_execute`).
 - **A crash while saving can no longer sign you out of Kick or YouTube.** Their sign-in files are written like the Twitch one (to a `.tmp` file first, then swapped in). Code: `adapters/kick_auth.py`, `adapters/youtube_auth.py`.
+- **A Kick chat line can no longer count twice.** Core listens to both of Kick's chat channels; a line Kick sends on both is now handled once, so a command runs once and points are paid once (before, `!predict 1 50` could have bet 100). Code: `adapters/kick.py` (`_repeat_line`); audit finding 3.
+- **Merging two viewers keeps their streaks.** People › Merge now moves the absorbed viewer's stream attendance too, so `!streak`, regular titles and `!claim` history survive linking a regular's YouTube to their Twitch. Code: `core/store.py` (`_merge_users_sync`); audit finding 5.
+- **The command tester answers like real chat for admin-only credit commands.** Testing `credit_set` as admin with `credits.command_permission: admin` no longer says "no permission". Code: `main.py` (`test_command`); audit finding 6.
+- **Chatter picture downloads check every redirect.** A picture link that redirects to the home network or a plain http address is refused instead of fetched. Code: `core/avatar_store.py` (`_fetch_http`); audit finding 7.
+- **Emptying a number box on the Chat games page keeps the saved value** instead of saving 0. Code: `admin/admin.js` (`readFunForm`).
 - **Points no longer come back or go missing when two things hit one viewer at once.** A chat point or game payout landing in the same split second as a reaction or bet could put the spent points back (100 points, spend 100, end on 101). Points changes now wait their turn. Code: `core/store.py` (`_award_in`).
 - **A last-second `!join` or prediction bet no longer loses the stake.** If the heist leaves or a mod settles / locks / cancels the prediction while the stake is being taken, the points come straight back with a "too late" reply. Two quick `!join`s or top-ups no longer take two stakes or pass the most you can bet. Code: `core/chat_games/wagers.py`.
 - **Settings, commands and the Twitch sign-in can't be emptied by a crash mid-save.** `config.yaml`, `commands.json` and the Twitch token file are written to a `.tmp` file first and swapped in, like Core's other files. Code: `core/safe_write.py`.
+
+### Removed
+- Unused code (`ChatPacer.flush_all`, `OverlayStyle._picture_kinds`) and two dependencies nothing imports (`pydantic-settings`, `aiofiles`). Audit findings 9 and 12; `CommandGroups` and `Store.chatter_streak` stay because the checklists promise them to plugins (Gamer Stonks uses `chatter_streak`).
 
 ## [2026.11.26] — 2026-11-26
 

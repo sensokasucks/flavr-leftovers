@@ -286,6 +286,12 @@ class KickAdapter(BaseAdapter):
         self.avatars = KickAvatars(bool(kick_cfg.get("avatars", True)))
         # Recent sub events; both chatroom channels can deliver the same one
         self._seen_subs: deque[str] = deque(maxlen=64)
+        # Recent chat message ids (Stream Core audit #3, BUGS_NOTICED 2026-10-19): Core listens to both chatroom
+        # channels (the new .v2 and the old one), so a line Kick sends on both would otherwise be shown,
+        # rewarded and RUN twice (a "!predict 1 50" betting 100). Checked in _on_chat_message; lines without an
+        # id always pass. 500 ids is far more than the few seconds the two copies can be apart in a busy chat.
+        self._seen_chat: deque[str] = deque(maxlen=500)
+        self._seen_chat_set: set[str] = set()
 
     async def start(self) -> None:
         """Find the chatroom and start the chat + viewer tasks. Returns quickly; retries run in the background."""
@@ -774,6 +780,20 @@ class KickAdapter(BaseAdapter):
             if alert:
                 await self._emit_alert(**alert)
 
+    def _repeat_line(self, mid: str) -> bool:
+        """True when chat message ``mid`` was already handled (the same line on the second chatroom channel).
+        Remembers the last 500 ids (``_seen_chat``, a set beside it for the quick look-up). "" = no id = never
+        a repeat. Called by _on_chat_message before anything is emitted."""
+        if not mid:
+            return False
+        if mid in self._seen_chat_set:
+            return True
+        if len(self._seen_chat) == self._seen_chat.maxlen:
+            self._seen_chat_set.discard(self._seen_chat[0])
+        self._seen_chat.append(mid)
+        self._seen_chat_set.add(mid)
+        return False
+
     async def _on_chat_message(self, data: dict[str, Any]) -> None:
         """Kick chat message payload -> ChatEvent on the bus (picture looked up if Kick left it out)."""
         sender = data.get("sender") or {}
@@ -785,6 +805,8 @@ class KickAdapter(BaseAdapter):
         )
         content = (data.get("content") or data.get("message") or "").strip()
         if not content:
+            return
+        if self._repeat_line(str(data.get("id") or data.get("message_id") or "")):
             return
 
         # Identity / badges (Kick sends a fair amount of info)

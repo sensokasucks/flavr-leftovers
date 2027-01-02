@@ -340,5 +340,41 @@ class CoreWiringTests(unittest.TestCase):
             self.assertTrue(core.avatars.is_hidden("twitch", "StreamElements"))
 
 
+class RedirectTests(unittest.TestCase):
+    """Stream Core audit #7: a picture link that redirects is followed only to addresses allowed_url accepts."""
+
+    def fetch_with(self, handler, url):
+        import httpx
+        real = httpx.AsyncClient
+
+        class Fake(real):
+            def __init__(self, *a, **kw):
+                kw["transport"] = httpx.MockTransport(handler)
+                super().__init__(*a, **kw)
+        with mock.patch.object(httpx, "AsyncClient", Fake):
+            return run(AvatarStore._fetch_http(url))
+
+    def test_redirect_to_the_home_network_is_refused(self):
+        import httpx
+        seen = []
+
+        def handler(request):
+            seen.append(str(request.url))
+            if request.url.host == "cdn.example.com":
+                return httpx.Response(302, headers={"Location": "http://192.168.0.10/admin"})
+            return httpx.Response(200, content=b"secret")
+        self.assertEqual(self.fetch_with(handler, "https://cdn.example.com/a.png"), (403, b""))
+        self.assertEqual(seen, ["https://cdn.example.com/a.png"])       # the home address was never asked
+
+    def test_redirect_to_another_public_picture_host_still_works(self):
+        import httpx
+
+        def handler(request):
+            if request.url.host == "cdn.example.com":
+                return httpx.Response(302, headers={"Location": "https://img.example.org/a.png"})
+            return httpx.Response(200, content=b"picture")
+        self.assertEqual(self.fetch_with(handler, "https://cdn.example.com/a.png"), (200, b"picture"))
+
+
 if __name__ == "__main__":
     unittest.main()

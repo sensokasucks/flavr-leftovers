@@ -91,6 +91,10 @@ def to_png(body: bytes, size: int = SIZE) -> Optional[bytes]:
         return None
 
 
+class _RedirectRefused(Exception):
+    """A picture link redirected to an address ``allowed_url`` refuses (AvatarStore._fetch_http)."""
+
+
 def allowed_url(url: str) -> bool:
     """Only https links to public hosts (the links come from chat platforms, never from viewers)."""
     try:
@@ -347,10 +351,25 @@ class AvatarStore:
 
     @staticmethod
     async def _fetch_http(url: str) -> tuple[int, bytes]:
-        """GET a picture with httpx, stopping early (413) once it grows past MAX_BYTES."""
+        """GET a picture with httpx, stopping early (413) once it grows past MAX_BYTES.
+        Redirects are followed only to addresses ``allowed_url`` also accepts (Stream Core audit #7): every hop is
+        checked before it is sent (``_hop_ok``), so a link on a picture host that redirects to the home network
+        or plain http gives 403 and nothing is fetched from there."""
         import httpx
 
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True,
+        async def _hop_ok(request: "httpx.Request") -> None:
+            if not allowed_url(str(request.url)):
+                raise _RedirectRefused(str(request.url))
+
+        try:
+            return await AvatarStore._fetch_checked(url, httpx, _hop_ok)
+        except _RedirectRefused:
+            return 403, b""
+
+    @staticmethod
+    async def _fetch_checked(url: str, httpx, hop_ok) -> tuple[int, bytes]:
+        """The download itself (``_fetch_http``); ``hop_ok`` runs before the first request and every redirect."""
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, event_hooks={"request": [hop_ok]},
                                      headers={"User-Agent": "Mozilla/5.0 FridgeStreamCore"}) as client:
             async with client.stream("GET", url) as r:
                 if r.status_code != 200:

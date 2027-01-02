@@ -1446,6 +1446,9 @@ class StreamCore:
             message_id=f"admin-test-{time.time()}",
         )
 
+        # The temporary admin right stays until the command has RUN, not just been routed (Stream Core audit #6):
+        # a core handler such as credit_set checks it again, so with credits.command_permission: admin the test
+        # said "no permission" while real chat worked. Removed in the finally below on every way out.
         try:
             is_cmd = self.router.parse_message(event)
             if not is_cmd:
@@ -1467,70 +1470,70 @@ class StreamCore:
                     "args": event.args,
                     "message": event.message,
                 }
+
+            cmd_def = self.router.find(req.command_name)
+            handler = (cmd_def.handler if cmd_def else "game") or "game"
+            group = (cmd_def.group if cmd_def else "") or "core"
+
+            result: dict = {
+                "ok": True,
+                "stage": "dry_run" if dry_run else "execute",
+                "dry_run": dry_run,
+                "command_name": req.command_name,
+                "args": list(req.args),
+                "qty": req.qty,
+                "template": req.template,
+                "special": req.special,
+                "group": group,
+                "handler": handler,
+                "permission": (cmd_def.permission.value if cmd_def else "public"),
+                "message": event.message,
+                "user": user.username,
+                "platform": plat_raw,
+            }
+
+            if dry_run:
+                result["note"] = "Dry run — template rendered, game not called"
+                return result
+
+            # Live path
+            if handler == "core":
+                await self._handle_core_command(event, req, cmd_def)
+                result["executed"] = {"handler": "core", "success": True}
+                return result
+
+            # Fan-out same as _on_execute so we can capture per-game results
+            targets = list(self.games.items())
+            if group and group in self.games:
+                targets = [(group, self.games[group])]
+
+            if not targets:
+                result["ok"] = False
+                result["error"] = f"no game integration running for group '{group}'"
+                result["executed"] = {}
+                return result
+
+            executed = {}
+            any_ok = False
+            for name, game in targets:
+                try:
+                    game_result = await game.execute(req)
+                    executed[name] = game_result
+                    if game_result.get("success"):
+                        any_ok = True
+                        self.metrics.record_command()
+                except Exception as e:
+                    log.exception("[%s] test execute error", name)
+                    executed[name] = {"success": False, "error": str(e)}
+
+            result["executed"] = executed
+            result["ok"] = any_ok
+            if not any_ok:
+                result["error"] = "all game targets failed or returned success=false"
+            return result
         finally:
             if added_admin:
                 self.perms.admins.discard(test_key)
-
-        cmd_def = self.router.find(req.command_name)
-        handler = (cmd_def.handler if cmd_def else "game") or "game"
-        group = (cmd_def.group if cmd_def else "") or "core"
-
-        result: dict = {
-            "ok": True,
-            "stage": "dry_run" if dry_run else "execute",
-            "dry_run": dry_run,
-            "command_name": req.command_name,
-            "args": list(req.args),
-            "qty": req.qty,
-            "template": req.template,
-            "special": req.special,
-            "group": group,
-            "handler": handler,
-            "permission": (cmd_def.permission.value if cmd_def else "public"),
-            "message": event.message,
-            "user": user.username,
-            "platform": plat_raw,
-        }
-
-        if dry_run:
-            result["note"] = "Dry run — template rendered, game not called"
-            return result
-
-        # Live path
-        if handler == "core":
-            await self._handle_core_command(event, req, cmd_def)
-            result["executed"] = {"handler": "core", "success": True}
-            return result
-
-        # Fan-out same as _on_execute so we can capture per-game results
-        targets = list(self.games.items())
-        if group and group in self.games:
-            targets = [(group, self.games[group])]
-
-        if not targets:
-            result["ok"] = False
-            result["error"] = f"no game integration running for group '{group}'"
-            result["executed"] = {}
-            return result
-
-        executed = {}
-        any_ok = False
-        for name, game in targets:
-            try:
-                game_result = await game.execute(req)
-                executed[name] = game_result
-                if game_result.get("success"):
-                    any_ok = True
-                    self.metrics.record_command()
-            except Exception as e:
-                log.exception("[%s] test execute error", name)
-                executed[name] = {"success": False, "error": str(e)}
-
-        result["executed"] = executed
-        result["ok"] = any_ok
-        if not any_ok:
-            result["error"] = "all game targets failed or returned success=false"
-        return result
 
     async def test_metrics(
         self,

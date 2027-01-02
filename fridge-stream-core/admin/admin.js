@@ -7656,7 +7656,9 @@
         const el = $(`fun-f-${sec.id}-${f.key}`);
         if (!el) return;
         if (f.kind === "bool") block[f.key] = el.checked;
-        else if (f.kind === "number") block[f.key] = Number(el.value);
+        // an emptied number box keeps the saved value (block is a copy of the loaded one) instead of saving 0
+        // (BUGS_NOTICED 2026-10-19 "clearing a number box saves 0"); a typed 0 still saves 0
+        else if (f.kind === "number") { if (String(el.value).trim() !== "" && Number.isFinite(Number(el.value))) block[f.key] = Number(el.value); }
         else if (f.kind === "list") block[f.key] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
         else if (f.kind === "command") block[f.key] = el.value.trim().replace(/^!+/, "").replace(new RegExp("^" + funPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "");
         else block[f.key] = el.value;

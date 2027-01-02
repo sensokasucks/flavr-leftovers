@@ -194,11 +194,6 @@ class ChatPacer:
         lane.queue = keep
         return dropped
 
-    async def flush_all(self) -> None:
-        """Let every held line out at once, in order (no pacing)."""
-        for lane in list(self._lanes.values()):
-            await self._flush(lane)
-
     async def _flush(self, lane: _Lane) -> None:
         """Deliver everything in one lane right now."""
         while lane.queue:

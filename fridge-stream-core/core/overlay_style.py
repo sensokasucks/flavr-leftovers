@@ -321,10 +321,6 @@ class OverlayStyle:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
-    def _picture_kinds(self) -> tuple[str, ...]:
-        """Library file kinds a picture slot accepts here."""
-        return ("image", "video") if self.allow_video else ("image",)
-
     def list_assets(self, overlay_dir: Optional[Path] = None) -> tuple[dict[str, str], dict[str, str]]:
         """({image slot: url}, {sound slot: url}). A library pick gives ``/media/<file>?v=…``; a file
         dropped in by hand gives a url relative to the overlay page (``assets/<name>/<file>``)."""

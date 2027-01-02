@@ -105,6 +105,24 @@ class BatchedWriterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count("SELECT COUNT(*) FROM chat_messages WHERE user_id=?", a["user_id"]), 112)
         self.assertEqual(self.count("SELECT points FROM users WHERE id=?", a["user_id"]), 112)
 
+    async def test_merge_keeps_stream_attendance_and_claims(self):
+        """Stream Core audit #5: merging two viewers keeps the absorbed one's streams (streaks, regular titles) and
+        a stream both were at stays one row, claimed if either claimed it."""
+        a = await self.store.process_chat(chat("kickbo", platform=Platform.KICK))
+        b = await self.store.process_chat(chat("twitchbo"))
+        with sqlite3.connect(self.db) as conn:                       # three streams to have been at
+            conn.executemany("INSERT INTO streams (id, started, last_activity) VALUES (?,?,?)",
+                             [(n, n * 1000.0, n * 1000.0) for n in (1, 2, 3)])
+        await self.store.attend(a["user_id"], 1)
+        for sid in (1, 2, 3):
+            await self.store.attend(b["user_id"], sid)
+        self.assertTrue(await self.store.claim_once(b["user_id"], 1))
+        self.assertTrue((await self.store.merge_users(a["user_id"], b["user_id"]))["ok"])
+        rows = self.count("SELECT COUNT(*) FROM stream_attendance WHERE user_id=?", a["user_id"])
+        self.assertEqual(rows, 3)
+        self.assertEqual(self.count("SELECT claimed FROM stream_attendance WHERE user_id=? AND stream_id=1", a["user_id"]), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM stream_attendance WHERE user_id=?", b["user_id"]), 0)
+
     async def test_stop_while_gathering_a_batch_keeps_the_line(self):
         # The writer has taken the line off the queue and waits CHAT_BATCH_WAIT for more.
         # Stopping right then used to lose that line and its point.
