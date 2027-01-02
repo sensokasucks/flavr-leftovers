@@ -116,6 +116,40 @@ class YouTubeRetryTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await ad.stop()
 
+    async def test_quota_used_up_switches_to_innertube(self):
+        """Helper scan 2026-12-17: when the Data API's daily quota runs out mid-stream, chat goes on through the
+        no-quota InnerTube mode instead of being dead until the next day."""
+        import httpx
+        ad = yt_mod.YouTubeAdapter(_cfg(youtube={"video_id": "abcdefghijk", "api_key": "AIzaRealLookingKey123",
+                                                 "mode": "official", "live_chat_id": "chat1"}),
+                                   EventBus(), MetricsAggregator({}))
+        self.assertEqual(ad.mode, "official")
+        spent = httpx.Response(403, json={"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        self.assertTrue(yt_mod.quota_spent(spent))
+        self.assertFalse(yt_mod.quota_spent(httpx.Response(403, json={"error": {"errors": [{"reason": "forbidden"}]}})))
+        polls = []
+
+        async def official(client):
+            raise yt_mod._QuotaSpent("spent")
+
+        async def boot(client):
+            return ("key", "cont", "v")
+
+        async def poll(client, key, cont, ver):
+            polls.append(cont)
+            await asyncio.sleep(0.05)
+            return cont, 2.0
+
+        with mock.patch.object(yt_mod, "RETRY_FIRST", 0.05), \
+                mock.patch.object(ad, "_poll_official", official), \
+                mock.patch.object(ad, "_bootstrap_innertube", boot), \
+                mock.patch.object(ad, "_poll_innertube", poll):
+            await ad.start()
+            try:
+                self.assertTrue(await _until(lambda: ad.mode == "innertube" and polls))
+            finally:
+                await ad.stop()
+
     async def test_missing_video_says_why(self):
         ad = yt_mod.YouTubeAdapter(_cfg(youtube={}), EventBus(), MetricsAggregator({}))
         await ad.start()

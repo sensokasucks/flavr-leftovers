@@ -764,7 +764,9 @@ class Store:
         return streak
 
     async def chatter_streak(self, user_id: int) -> int:
-        """Days in a row the user has chatted (see ``_streak_sync``)."""
+        """Days in a row the user has chatted (see ``_streak_sync``). Not called inside Core, but KEEP it: the Gamer
+        Stonks plugin's chatter listings call ``ctx.store.chatter_streak`` (flavr-game-plugins plugins/stonks/tape.py;
+        checklists/market.md "Must keep"). The Stream Core audit's finding 9 took it for unused."""
         return await self._run(self._streak_sync, user_id)
 
     # ------------------------------------------------------------------
@@ -1058,8 +1060,12 @@ class Store:
                 self.forget_identities()
 
     def _merge_users_sync(self, keep_id: int, absorb_id: int) -> dict:
-        """Move everything of ``absorb_id`` (points, accounts, chat lines, ledger) onto ``keep_id``,
-        then delete ``absorb_id``.
+        """Move everything of ``absorb_id`` (points, accounts, chat lines, ledger, stream attendance and chat
+        days) onto ``keep_id``, then delete ``absorb_id``.
+        Attendance (``stream_attendance``, !streak / regular titles / !claim) and ``chatter_stream_days`` are
+        moved too (Stream Core audit #5): deleting the user would otherwise drop them by ON DELETE CASCADE, so
+        linking a regular's YouTube to their Twitch reset their title. A stream both were at stays one row,
+        claimed if either claimed it.
         """
         if keep_id == absorb_id:
             return {"ok": False, "error": "same user"}
@@ -1084,6 +1090,15 @@ class Store:
             conn.execute("UPDATE identities SET user_id=? WHERE user_id=?", (keep_id, absorb_id))
             conn.execute("UPDATE chat_messages SET user_id=? WHERE user_id=?", (keep_id, absorb_id))
             conn.execute("UPDATE points_ledger SET user_id=? WHERE user_id=?", (keep_id, absorb_id))
+            # attendance: a stream both were at keeps the claim of either; the rest moves over (OR IGNORE skips
+            # the shared streams, whose absorbed rows then go with the user)
+            conn.execute("UPDATE stream_attendance SET claimed=1 WHERE user_id=? AND claimed=0 AND stream_id IN "
+                         "(SELECT stream_id FROM stream_attendance WHERE user_id=? AND claimed=1)", (keep_id, absorb_id))
+            conn.execute("UPDATE OR IGNORE stream_attendance SET user_id=? WHERE user_id=?", (keep_id, absorb_id))
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatter_stream_days'").fetchone():
+                # made the first time it is needed (_ensure_days_table), so it may not exist yet
+                conn.execute("UPDATE OR IGNORE chatter_stream_days SET user_id=? WHERE user_id=?", (keep_id, absorb_id))
+                conn.execute("DELETE FROM chatter_stream_days WHERE user_id=?", (absorb_id,))
             conn.execute("DELETE FROM users WHERE id=?", (absorb_id,))
             conn.commit()
             return {"ok": True, "user_id": keep_id, "balance": new_bal}

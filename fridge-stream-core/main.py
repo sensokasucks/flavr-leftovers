@@ -742,95 +742,71 @@ class StreamCore:
             except Exception:
                 log.exception("chat history trim failed")
 
+    @staticmethod
+    async def _end_task(task: "asyncio.Task | None", label: str) -> None:
+        """Cancel one background loop and wait for it (``stop``). A loop that had already died with an error
+        re-raises that error here: it is logged and the shutdown goes on (helper scan 2026-12-17, "stop aborts on
+        the first error")."""
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            log.exception("%s loop had failed before stop", label)
+
+    @staticmethod
+    async def _stop_step(label: str, fn, *args) -> None:
+        """Run one shutdown step (a plain function or a coroutine function); an error is logged and the next
+        step still runs (``stop``)."""
+        try:
+            out = fn(*args)
+            if asyncio.iscoroutine(out):
+                await out
+        except Exception:
+            log.exception("%s failed on stop", label)
+
     async def stop(self) -> None:
         """Stop loops, refund points held in open games and paid !tts lines, save what is pending
-        (chat games, credits, chat log), then adapters and games. Called once by _run's finally."""
+        (chat games, credits, chat log), then adapters and games. Called once by _run's finally.
+        Every step is guarded (``_end_task`` / ``_stop_step``, helper scan 2026-12-17): before, the first error
+        (a loop that had died, one adapter's stop) skipped the rest, so the chat writer, the game plugins and
+        their own databases (PluginManager.stop_all, which was never called) could be left open."""
         self._stop.set()
-        if getattr(self, "_chat_trim_task", None):
-            self._chat_trim_task.cancel()
-            try:
-                await self._chat_trim_task
-            except asyncio.CancelledError:
-                pass
-        if self._metrics_task:
-            self._metrics_task.cancel()
-            try:
-                await self._metrics_task
-            except asyncio.CancelledError:
-                pass
+        await self._end_task(getattr(self, "_chat_trim_task", None), "chat trim")
+        await self._end_task(self._metrics_task, "metrics")
         if getattr(self, "_games_task", None):
-            self._games_task.cancel()
-            try:
-                await self._games_task
-            except asyncio.CancelledError:
-                pass
-            self.chat_games.tick_save()
+            await self._end_task(self._games_task, "chat games")
+            await self._stop_step("chat games save", self.chat_games.tick_save)
         # Points held by things that live only in memory go back BEFORE the chat platforms and the
         # points writer stop (helper scan 2026-12-17): open prediction bets, waiting duels, a heist
         # crew still forming (core/chat_games ChatGames.close_for_stop) and paid !tts lines still
         # waiting to be read (core/tts.py refund_waiting).
-        try:
-            await self.chat_games.close_for_stop()
-            self.chat_games.tick_save()
-        except Exception:
-            log.exception("chat games refund on stop failed")
-        try:
-            await self.tts.refund_waiting()
-        except Exception:
-            log.exception("tts refund on stop failed")
-        try:
-            await self.discord.stop()
-        except Exception:
-            log.exception("Discord bot stop failed")
-        try:
-            await self.companion.stop()
-        except Exception:
-            log.exception("companion link stop failed")
-        if getattr(self, "_highlight_task", None):
-            self._highlight_task.cancel()
-            try:
-                await self._highlight_task
-            except asyncio.CancelledError:
-                pass
-        if getattr(self, "_promo_task", None):
-            self._promo_task.cancel()
-            try:
-                await self._promo_task
-            except asyncio.CancelledError:
-                pass
-        if getattr(self, "_config_watch_task", None):
-            self._config_watch_task.cancel()
-            try:
-                await self._config_watch_task
-            except asyncio.CancelledError:
-                pass
+        await self._stop_step("chat games refund", self.chat_games.close_for_stop)
+        await self._stop_step("chat games save", self.chat_games.tick_save)
+        await self._stop_step("tts refund", self.tts.refund_waiting)
+        await self._stop_step("Discord bot", self.discord.stop)
+        await self._stop_step("companion link", self.companion.stop)
+        await self._end_task(getattr(self, "_highlight_task", None), "highlight")
+        await self._end_task(getattr(self, "_promo_task", None), "promos")
+        await self._end_task(getattr(self, "_config_watch_task", None), "config watch")
         if getattr(self, "_credits_task", None):
-            self._credits_task.cancel()
-            try:
-                await self._credits_task
-            except asyncio.CancelledError:
-                pass
-            try:
-                self.credits.save_if_dirty()
-            except Exception:
-                log.exception("credits save on stop failed")
+            await self._end_task(self._credits_task, "credits")
+            await self._stop_step("credits save", self.credits.save_if_dirty)
 
         for name in list(self.adapters):
-            await self._stop_platform(name)
-        try:
-            await self.store.stop_writer()   # writes what is still queued
-        except Exception:
-            log.exception("chat writer stop failed")
-        self.avatars.stop()
+            await self._stop_step(f"{name} adapter", self._stop_platform, name)
+        await self._stop_step("chat writer", self.store.stop_writer)   # writes what is still queued
+        await self._stop_step("chatter pictures", self.avatars.stop)
         # game command workers (_game_queue) first: commands still waiting for a bridge are dropped
-        for task in list(getattr(self, "_game_workers", {}).values()):
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        for game in self.games.values():
-            await game.stop()
+        for gname, task in list(getattr(self, "_game_workers", {}).items()):
+            await self._end_task(task, f"{gname} command queue")
+        # the game plugins, dependents first, and their own databases (ctx.db); self.games is the same dict
+        await self._stop_step("game plugins", self.plugins.stop_all)
+        for gname, game in list(self.games.items()):          # anything stop_all didn't know (none today)
+            await self._stop_step(f"game {gname}", game.stop)
         log.info("Stream Core stopped")
 
     # ------------------------------------------------------------------
@@ -1446,6 +1422,9 @@ class StreamCore:
             message_id=f"admin-test-{time.time()}",
         )
 
+        # The temporary admin right stays until the command has RUN, not just been routed (Stream Core audit #6):
+        # a core handler such as credit_set checks it again, so with credits.command_permission: admin the test
+        # said "no permission" while real chat worked. Removed in the finally below on every way out.
         try:
             is_cmd = self.router.parse_message(event)
             if not is_cmd:
@@ -1467,70 +1446,70 @@ class StreamCore:
                     "args": event.args,
                     "message": event.message,
                 }
+
+            cmd_def = self.router.find(req.command_name)
+            handler = (cmd_def.handler if cmd_def else "game") or "game"
+            group = (cmd_def.group if cmd_def else "") or "core"
+
+            result: dict = {
+                "ok": True,
+                "stage": "dry_run" if dry_run else "execute",
+                "dry_run": dry_run,
+                "command_name": req.command_name,
+                "args": list(req.args),
+                "qty": req.qty,
+                "template": req.template,
+                "special": req.special,
+                "group": group,
+                "handler": handler,
+                "permission": (cmd_def.permission.value if cmd_def else "public"),
+                "message": event.message,
+                "user": user.username,
+                "platform": plat_raw,
+            }
+
+            if dry_run:
+                result["note"] = "Dry run — template rendered, game not called"
+                return result
+
+            # Live path
+            if handler == "core":
+                await self._handle_core_command(event, req, cmd_def)
+                result["executed"] = {"handler": "core", "success": True}
+                return result
+
+            # Fan-out same as _on_execute so we can capture per-game results
+            targets = list(self.games.items())
+            if group and group in self.games:
+                targets = [(group, self.games[group])]
+
+            if not targets:
+                result["ok"] = False
+                result["error"] = f"no game integration running for group '{group}'"
+                result["executed"] = {}
+                return result
+
+            executed = {}
+            any_ok = False
+            for name, game in targets:
+                try:
+                    game_result = await game.execute(req)
+                    executed[name] = game_result
+                    if game_result.get("success"):
+                        any_ok = True
+                        self.metrics.record_command()
+                except Exception as e:
+                    log.exception("[%s] test execute error", name)
+                    executed[name] = {"success": False, "error": str(e)}
+
+            result["executed"] = executed
+            result["ok"] = any_ok
+            if not any_ok:
+                result["error"] = "all game targets failed or returned success=false"
+            return result
         finally:
             if added_admin:
                 self.perms.admins.discard(test_key)
-
-        cmd_def = self.router.find(req.command_name)
-        handler = (cmd_def.handler if cmd_def else "game") or "game"
-        group = (cmd_def.group if cmd_def else "") or "core"
-
-        result: dict = {
-            "ok": True,
-            "stage": "dry_run" if dry_run else "execute",
-            "dry_run": dry_run,
-            "command_name": req.command_name,
-            "args": list(req.args),
-            "qty": req.qty,
-            "template": req.template,
-            "special": req.special,
-            "group": group,
-            "handler": handler,
-            "permission": (cmd_def.permission.value if cmd_def else "public"),
-            "message": event.message,
-            "user": user.username,
-            "platform": plat_raw,
-        }
-
-        if dry_run:
-            result["note"] = "Dry run — template rendered, game not called"
-            return result
-
-        # Live path
-        if handler == "core":
-            await self._handle_core_command(event, req, cmd_def)
-            result["executed"] = {"handler": "core", "success": True}
-            return result
-
-        # Fan-out same as _on_execute so we can capture per-game results
-        targets = list(self.games.items())
-        if group and group in self.games:
-            targets = [(group, self.games[group])]
-
-        if not targets:
-            result["ok"] = False
-            result["error"] = f"no game integration running for group '{group}'"
-            result["executed"] = {}
-            return result
-
-        executed = {}
-        any_ok = False
-        for name, game in targets:
-            try:
-                game_result = await game.execute(req)
-                executed[name] = game_result
-                if game_result.get("success"):
-                    any_ok = True
-                    self.metrics.record_command()
-            except Exception as e:
-                log.exception("[%s] test execute error", name)
-                executed[name] = {"success": False, "error": str(e)}
-
-        result["executed"] = executed
-        result["ok"] = any_ok
-        if not any_ok:
-            result["error"] = "all game targets failed or returned success=false"
-        return result
 
     async def test_metrics(
         self,

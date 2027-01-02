@@ -100,6 +100,22 @@ class KickHostsAndKicks(unittest.TestCase):
         run(rig.adapter._handle_raw(tip))
         self.assertEqual([(a["kind"], a["platform"]) for a in rig.alerts], [("raid", "kick"), ("kicks", "kick")])
 
+    def test_a_chat_line_on_both_chatroom_channels_counts_once(self):
+        """Stream Core audit #3: the same message id on chatrooms.1.v2 and chatrooms.1 is one chat line (so a command
+        runs once); a new id, or a line without an id, still comes through."""
+        rig = Rig(KickAdapter, {"kick": {"channel_slug": "fridge", "chatroom_id": 1, "avatars": False}})
+
+        def line(mid, channel, text="!predict 1 50"):
+            data = {"content": text, "sender": {"id": 7, "username": "Viewer"}}
+            if mid:
+                data["id"] = mid
+            return json.dumps({"event": "App\\Events\\ChatMessageEvent", "channel": channel, "data": json.dumps(data)})
+        run(rig.adapter._handle_raw(line("m-1", "chatrooms.1.v2")))
+        run(rig.adapter._handle_raw(line("m-1", "chatrooms.1")))
+        run(rig.adapter._handle_raw(line("m-2", "chatrooms.1.v2", "hi")))
+        run(rig.adapter._handle_raw(line("", "chatrooms.1", "no id")))
+        self.assertEqual([e.message for e in rig.chat], ["!predict 1 50", "hi", "no id"])
+
 
 if __name__ == "__main__":
     unittest.main()

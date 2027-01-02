@@ -43,6 +43,13 @@ REFRESH_SEC = 30 * 24 * 3600
 RETRY_SEC = 10 * 60              # after a failed download
 # At most this many downloads at once (the rest wait their turn).
 MAX_PARALLEL = 3
+# The index (data/avatars/index.json) on a busy channel (helper scan 2026-12-17: 221 ms per save at 150k chatters,
+# on the main loop): a chatter whose picture wasn't refreshed for KEEP_SEC is forgotten with its file (a chatter
+# who still chats is refreshed every REFRESH_SEC, so only people gone for months go), the index keeps at most
+# MAX_ENTRIES (newest first), and it is written at most every SAVE_EVERY_SEC while chat runs (always on stop).
+KEEP_SEC = 180 * 24 * 3600
+MAX_ENTRIES = 50000
+SAVE_EVERY_SEC = 30.0
 PLATFORMS = ("kick", "twitch", "youtube")
 _ID_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -89,6 +96,10 @@ def to_png(body: bytes, size: int = SIZE) -> Optional[bytes]:
     except Exception as e:
         log.debug("could not convert picture: %s", e)
         return None
+
+
+class _RedirectRefused(Exception):
+    """A picture link redirected to an address ``allowed_url`` refuses (AvatarStore._fetch_http)."""
 
 
 def allowed_url(url: str) -> bool:
@@ -146,7 +157,9 @@ class AvatarStore:
         self._sem = asyncio.Semaphore(MAX_PARALLEL)
         self._tasks: set[asyncio.Task] = set()
         self._dirty = False
+        self._last_save = 0.0                   # time.monotonic() of the last index write (save)
         self._load()
+        self._prune()
 
     # ── settings ────────────────────────────────────────────
     def configure(self, cfg: dict) -> None:
@@ -269,12 +282,17 @@ class AvatarStore:
         """Cancel downloads in flight and save the index (Core shutting down)."""
         for t in list(self._tasks):
             t.cancel()
-        self.save()
+        self.save(force=True)
 
-    def save(self) -> None:
-        """Write index.json (through a temp file) when something changed since the last save."""
+    def save(self, force: bool = False) -> None:
+        """Write index.json (through a temp file) when something changed since the last save, at most every
+        SAVE_EVERY_SEC unless ``force`` (stop). Old and surplus entries are pruned first (``_prune``)."""
         if not self._dirty:
             return
+        if not force and self._last_save and time.monotonic() - self._last_save < SAVE_EVERY_SEC:
+            return                                  # the next download after the wait, or stop, writes it
+        self._last_save = time.monotonic()
+        self._prune()
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             tmp = self.root / "index.json.tmp"
@@ -285,6 +303,29 @@ class AvatarStore:
             log.debug("could not save avatar index: %s", e)
 
     # ── private ─────────────────────────────────────────────
+    def _prune(self, now: Optional[float] = None) -> int:
+        """Forget entries not refreshed for KEEP_SEC and keep the newest MAX_ENTRIES; their picture files are
+        deleted too. Returns how many went. Called at start (__init__) and before each index write (save)."""
+        now = time.time() if now is None else now
+        gone = [k for k, v in self._index.items() if now - float(v.get("ts") or 0) >= KEEP_SEC]
+        if len(self._index) - len(gone) > MAX_ENTRIES:
+            old = set(gone)
+            left = sorted((kv for kv in self._index.items() if kv[0] not in old),
+                          key=lambda kv: float(kv[1].get("ts") or 0), reverse=True)
+            gone += [k for k, _v in left[MAX_ENTRIES:]]
+        for key in gone:
+            entry = self._index.pop(key, None) or {}
+            platform = key.split(":", 1)[0]
+            name = str(entry.get("file") or "")
+            if platform in PLATFORMS and name and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name) and ".." not in name:
+                try:
+                    (self.root / platform / name).unlink()
+                except OSError:
+                    pass
+        if gone:
+            self._dirty = True
+        return len(gone)
+
     def _load(self) -> None:
         """Read index.json into memory; a missing or broken file starts empty."""
         try:
@@ -347,10 +388,25 @@ class AvatarStore:
 
     @staticmethod
     async def _fetch_http(url: str) -> tuple[int, bytes]:
-        """GET a picture with httpx, stopping early (413) once it grows past MAX_BYTES."""
+        """GET a picture with httpx, stopping early (413) once it grows past MAX_BYTES.
+        Redirects are followed only to addresses ``allowed_url`` also accepts (Stream Core audit #7): every hop is
+        checked before it is sent (``_hop_ok``), so a link on a picture host that redirects to the home network
+        or plain http gives 403 and nothing is fetched from there."""
         import httpx
 
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True,
+        async def _hop_ok(request: "httpx.Request") -> None:
+            if not allowed_url(str(request.url)):
+                raise _RedirectRefused(str(request.url))
+
+        try:
+            return await AvatarStore._fetch_checked(url, httpx, _hop_ok)
+        except _RedirectRefused:
+            return 403, b""
+
+    @staticmethod
+    async def _fetch_checked(url: str, httpx, hop_ok) -> tuple[int, bytes]:
+        """The download itself (``_fetch_http``); ``hop_ok`` runs before the first request and every redirect."""
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, event_hooks={"request": [hop_ok]},
                                      headers={"User-Agent": "Mozilla/5.0 FridgeStreamCore"}) as client:
             async with client.stream("GET", url) as r:
                 if r.status_code != 200:

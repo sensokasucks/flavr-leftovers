@@ -29,7 +29,7 @@ import json
 import logging
 import re
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from typing import Any, Optional
 
 import httpx
@@ -221,6 +221,22 @@ def youtube_removed(action: dict) -> dict:
     return {}
 
 
+class _QuotaSpent(RuntimeError):
+    """The official Data API's daily quota is used up (a 403 whose reason is quotaExceeded / dailyLimitExceeded)."""
+
+
+def quota_spent(response: "httpx.Response") -> bool:
+    """Does this Data API answer say the daily quota is gone? (YouTube sends 403 with error.errors[].reason
+    "quotaExceeded"; older keys "dailyLimitExceeded".) Read by YouTubeAdapter._loop_official."""
+    if response.status_code != 403:
+        return False
+    try:
+        errors = ((response.json() or {}).get("error") or {}).get("errors") or []
+    except ValueError:
+        return False
+    return any(isinstance(e, dict) and e.get("reason") in ("quotaExceeded", "dailyLimitExceeded") for e in errors)
+
+
 class YouTubeAdapter(BaseAdapter):
     """Polls one live video's chat, by the official Data API or InnerTube (see the module notes)."""
 
@@ -253,6 +269,7 @@ class YouTubeAdapter(BaseAdapter):
         self._stop = asyncio.Event()
         self._page_token = ""
         self._seen_ids: set[str] = set()
+        self._seen_order: deque[str] = deque()      # the same ids, oldest first, so the OLDEST are forgotten (_remember)
         self._seen_max = 500
         # notes chat data YouTube added that Core doesn't read yet (data/youtube_new_fields.jsonl)
         self.scout = FieldScout()
@@ -385,6 +402,8 @@ class YouTubeAdapter(BaseAdapter):
                 try:
                     self.live_chat_id = await self._resolve_chat_id(client)
                 except httpx.HTTPStatusError as e:
+                    if quota_spent(e.response) and self._quota_fallback():
+                        return
                     code = e.response.status_code
                     hint = " (check the API key and its daily quota)" if code in (400, 403) else ""
                     self._set_retrying(f"YouTube API answered {code}{hint}")
@@ -414,6 +433,10 @@ class YouTubeAdapter(BaseAdapter):
                     self._set_connected()
                 except asyncio.CancelledError:
                     raise
+                except _QuotaSpent:
+                    if self._quota_fallback():
+                        return                       # _loop starts again, now in innertube mode
+                    raise
                 except Exception as e:
                     failures += 1
                     log.warning("YouTube official poll error: %s", e)
@@ -428,6 +451,18 @@ class YouTubeAdapter(BaseAdapter):
                     break
                 except asyncio.TimeoutError:
                     pass
+
+    def _quota_fallback(self) -> bool:
+        """The daily quota ran out (helper scan 2026-12-17: chat was then dead for the rest of the stream): switch
+        this run to the no-quota InnerTube mode when there is a video id to read, so chat keeps coming. The setting
+        youtube.mode is not changed: the next start (or a settings save) tries official again. Returns False when
+        there is no video id (only a live_chat_id), so the caller keeps retrying as before."""
+        if not self.video_id:
+            return False
+        log.warning("YouTube API quota used up: reading chat the no-quota way (InnerTube) until Core restarts")
+        self.mode = "innertube"
+        self._set_retrying("YouTube API quota used up: switching to reading chat without the API")
+        return True
 
     async def _resolve_chat_id(self, client: httpx.AsyncClient) -> str:
         """videos.list -> the video's activeLiveChatId ("" when it isn't live). Costs 1 quota unit."""
@@ -457,6 +492,8 @@ class YouTubeAdapter(BaseAdapter):
         if self._page_token:
             params["pageToken"] = self._page_token
         r = await client.get(CHAT_URL, params=params)
+        if quota_spent(r):
+            raise _QuotaSpent("YouTube API daily quota used up")
         if r.status_code == 403:
             log.error("YouTube API 403 — check api_key / quota / liveChatId")
             raise RuntimeError("YouTube API answered 403 (check the API key and its daily quota)")
@@ -979,10 +1016,14 @@ class YouTubeAdapter(BaseAdapter):
 
     def _remember(self, mid: str) -> None:
         """Mark a message id as handled, so overlapping poll pages don't show it twice."""
+        if mid in self._seen_ids:
+            return
         self._seen_ids.add(mid)
-        if len(self._seen_ids) > self._seen_max:
-            # Drop arbitrary older half (set has no order; rebuild is fine for dedupe)
-            self._seen_ids = set(list(self._seen_ids)[self._seen_max // 2 :])
+        self._seen_order.append(mid)
+        # forget the oldest, never random ones (helper scan 2026-12-17: the old "drop half of a set" could forget
+        # the newest ids, so an overlapping poll page showed those lines twice)
+        while len(self._seen_order) > self._seen_max:
+            self._seen_ids.discard(self._seen_order.popleft())
 
 
 # ----------------------------------------------------------------------

@@ -340,5 +340,81 @@ class CoreWiringTests(unittest.TestCase):
             self.assertTrue(core.avatars.is_hidden("twitch", "StreamElements"))
 
 
+class IndexSizeTests(unittest.TestCase):
+    """Helper scan 2026-12-17: the picture index forgets chatters gone for months (with their files), keeps at most
+    MAX_ENTRIES, and is written at most every SAVE_EVERY_SEC (always on stop)."""
+
+    def test_old_entries_and_their_files_go_and_the_newest_stay(self):
+        import time as _t
+        from core import avatar_store
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "twitch").mkdir()
+            now = _t.time()
+            index = {}
+            for n in range(5):
+                (root / "twitch" / f"u{n}.png").write_bytes(b"x")
+                index[f"twitch:u{n}"] = {"url": "https://x.example/a.png", "file": f"u{n}.png", "ts": now - n * 10}
+            index["twitch:old"] = {"url": "https://x.example/o.png", "file": "old.png", "ts": now - avatar_store.KEEP_SEC - 5}
+            (root / "twitch" / "old.png").write_bytes(b"x")
+            (root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+            with mock.patch.object(avatar_store, "MAX_ENTRIES", 3):
+                st = AvatarStore(root=root)
+            self.assertEqual(sorted(f"{u['platform']}:{u['id']}" for u in st.known_users()),
+                             ["twitch:u0", "twitch:u1", "twitch:u2"])
+            self.assertFalse((root / "twitch" / "old.png").exists())
+            self.assertFalse((root / "twitch" / "u4.png").exists())
+            self.assertTrue((root / "twitch" / "u0.png").exists())
+
+    def test_saves_are_spaced_out_but_stop_always_writes(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = AvatarStore(root=Path(d))
+            st._index["twitch:a"] = {"url": "", "file": "", "ts": 9e12}
+            st._dirty = True
+            st.save()
+            st._index["twitch:b"] = {"url": "", "file": "", "ts": 9e12}
+            st._dirty = True
+            st.save()                                   # too soon: not written yet
+            self.assertNotIn("twitch:b", json.loads((Path(d) / "index.json").read_text()))
+            st.stop()
+            self.assertIn("twitch:b", json.loads((Path(d) / "index.json").read_text()))
+
+
+class RedirectTests(unittest.TestCase):
+    """Stream Core audit #7: a picture link that redirects is followed only to addresses allowed_url accepts."""
+
+    def fetch_with(self, handler, url):
+        import httpx
+        real = httpx.AsyncClient
+
+        class Fake(real):
+            def __init__(self, *a, **kw):
+                kw["transport"] = httpx.MockTransport(handler)
+                super().__init__(*a, **kw)
+        with mock.patch.object(httpx, "AsyncClient", Fake):
+            return run(AvatarStore._fetch_http(url))
+
+    def test_redirect_to_the_home_network_is_refused(self):
+        import httpx
+        seen = []
+
+        def handler(request):
+            seen.append(str(request.url))
+            if request.url.host == "cdn.example.com":
+                return httpx.Response(302, headers={"Location": "http://192.168.0.10/admin"})
+            return httpx.Response(200, content=b"secret")
+        self.assertEqual(self.fetch_with(handler, "https://cdn.example.com/a.png"), (403, b""))
+        self.assertEqual(seen, ["https://cdn.example.com/a.png"])       # the home address was never asked
+
+    def test_redirect_to_another_public_picture_host_still_works(self):
+        import httpx
+
+        def handler(request):
+            if request.url.host == "cdn.example.com":
+                return httpx.Response(302, headers={"Location": "https://img.example.org/a.png"})
+            return httpx.Response(200, content=b"picture")
+        self.assertEqual(self.fetch_with(handler, "https://cdn.example.com/a.png"), (200, b"picture"))
+
+
 if __name__ == "__main__":
     unittest.main()

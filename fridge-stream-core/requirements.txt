@@ -1,9 +1,9 @@
-fastapi>=0.115.0
+# floors raised 2027-01-02 (helper scan 2026-12-17 "version floors"): Pillow reads every uploaded picture, FastAPI
+# brings Starlette; both still install on Python 3.10 (Sen's PC). install.bat upgrades an existing install too.
+fastapi>=0.160.0
 uvicorn[standard]>=0.32.0
 websockets>=13.0
 httpx>=0.27.0
 pydantic>=2.9.0
-pydantic-settings>=2.5.0
-aiofiles>=24.1.0
 pyyaml>=6.0.2
-Pillow>=10.0       # chatter pictures as tidy 128 px PNGs (optional: without it Core keeps the original file)
+Pillow>=12.0       # chatter pictures as tidy 128 px PNGs (optional: without it Core keeps the original file)
